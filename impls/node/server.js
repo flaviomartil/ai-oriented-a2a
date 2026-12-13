@@ -614,60 +614,14 @@ function validateResult(result) {
 
 const COMMON_ALLOWED = ['version', 'nonce', 'timestamp', 'signature'];
 
-function checkNegotiationCommon(msg, allowedFields) {
-  const extra = extraKeyProblem(msg, new Set(allowedFields), '');
-  if (extra) return extra;
+function negotiationIdProblem(msg) {
   if ('negotiation_id' in msg && !(typeof msg.negotiation_id === 'string' && msg.negotiation_id.length >= 1)) {
     return schemaFail('negotiation_id', 'must be a non-empty string');
   }
-  return checkCommonFields(msg, '');
+  return null;
 }
 
-function validateNegotiation(msg) {
-  const status = msg.status;
-  if (status === 'accept') {
-    if (!('proposal_id' in msg) || typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
-    return checkNegotiationCommon(msg, ['proposal_id', 'negotiation_id', 'status', ...COMMON_ALLOWED]);
-  }
-  if (status === 'reject') {
-    if (!('proposal_id' in msg) || typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
-    if ('reason' in msg && typeof msg.reason !== 'string') return schemaFail('reason', 'must be a string');
-    return checkNegotiationCommon(msg, ['proposal_id', 'negotiation_id', 'status', 'reason', ...COMMON_ALLOWED]);
-  }
-  if (status === 'counter') {
-    if (!('proposal_id' in msg) || typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
-    if (!('revised_change' in msg) || typeof msg.revised_change !== 'string') return schemaFail('revised_change', 'must be a string');
-    for (const field of ['target_constraint', 'constraint_scope', 'duration']) {
-      if (field in msg && typeof msg[field] !== 'string') return schemaFail(field, 'must be a string');
-    }
-    const common = checkNegotiationCommon(msg, [
-      'proposal_id', 'negotiation_id', 'status', 'target_constraint', 'revised_change',
-      'offered_packet', 'conditional_packet', 'constraint_scope', 'duration', ...COMMON_ALLOWED,
-    ]);
-    if (common) return common;
-    for (const field of ['offered_packet', 'conditional_packet']) {
-      if (field in msg) {
-        const problem = validatePacket(msg[field], field);
-        if (problem) return problem;
-      }
-    }
-    return null;
-  }
-  if (status !== undefined) return schemaFail('status', 'must be accept, reject or counter');
-  // Propose branch.
-  if (!('proposal_id' in msg) || !(typeof msg.proposal_id === 'string' && msg.proposal_id.length >= 1)) {
-    return schemaFail('proposal_id', 'must be a non-empty string');
-  }
-  for (const field of ['target_constraint', 'proposed_change', 'constraint_scope', 'duration']) {
-    if (!(field in msg) || typeof msg[field] !== 'string') {
-      if (field === 'target_constraint' || field === 'proposed_change') return schemaFail(field, 'must be a string');
-    }
-  }
-  const common = checkNegotiationCommon(msg, [
-    'proposal_id', 'negotiation_id', 'target_constraint', 'proposed_change',
-    'offered_packet', 'conditional_packet', 'constraint_scope', 'duration', ...COMMON_ALLOWED,
-  ]);
-  if (common) return common;
+function negotiationNestedPacketProblem(msg) {
   for (const field of ['offered_packet', 'conditional_packet']) {
     if (field in msg) {
       const problem = validatePacket(msg[field], field);
@@ -675,6 +629,94 @@ function validateNegotiation(msg) {
     }
   }
   return null;
+}
+
+// One function per branch of schema/negotiation.schema.json's oneOf. Each
+// returns null when the message matches that branch, or the first error.
+function negotiationProposeProblem(msg) {
+  const extra = extraKeyProblem(msg, new Set([
+    'proposal_id', 'negotiation_id', 'target_constraint', 'proposed_change',
+    'offered_packet', 'conditional_packet', 'constraint_scope', 'duration', ...COMMON_ALLOWED,
+  ]), '');
+  if (extra) return extra;
+  const nid = negotiationIdProblem(msg);
+  if (nid) return nid;
+  if (!(typeof msg.proposal_id === 'string' && msg.proposal_id.length >= 1)) {
+    return schemaFail('proposal_id', 'must be a non-empty string');
+  }
+  if (typeof msg.target_constraint !== 'string') return schemaFail('target_constraint', 'must be a string');
+  if (typeof msg.proposed_change !== 'string') return schemaFail('proposed_change', 'must be a string');
+  for (const field of ['constraint_scope', 'duration']) {
+    if (field in msg && typeof msg[field] !== 'string') return schemaFail(field, 'must be a string');
+  }
+  return negotiationNestedPacketProblem(msg);
+}
+
+function negotiationAcceptProblem(msg) {
+  const extra = extraKeyProblem(msg, new Set(['proposal_id', 'negotiation_id', 'status', ...COMMON_ALLOWED]), '');
+  if (extra) return extra;
+  const nid = negotiationIdProblem(msg);
+  if (nid) return nid;
+  if (typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
+  if ('status' in msg && msg.status !== 'accept') return schemaFail('status', 'must be accept');
+  return null;
+}
+
+function negotiationRejectProblem(msg) {
+  const extra = extraKeyProblem(msg, new Set([
+    'proposal_id', 'negotiation_id', 'status', 'reason', ...COMMON_ALLOWED,
+  ]), '');
+  if (extra) return extra;
+  const nid = negotiationIdProblem(msg);
+  if (nid) return nid;
+  if (typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
+  if ('status' in msg && msg.status !== 'reject') return schemaFail('status', 'must be reject');
+  if ('reason' in msg && typeof msg.reason !== 'string') return schemaFail('reason', 'must be a string');
+  return null;
+}
+
+function negotiationCounterProblem(msg) {
+  const extra = extraKeyProblem(msg, new Set([
+    'proposal_id', 'negotiation_id', 'status', 'target_constraint', 'revised_change',
+    'offered_packet', 'conditional_packet', 'constraint_scope', 'duration', ...COMMON_ALLOWED,
+  ]), '');
+  if (extra) return extra;
+  const nid = negotiationIdProblem(msg);
+  if (nid) return nid;
+  if (typeof msg.proposal_id !== 'string') return schemaFail('proposal_id', 'must be a string');
+  if (!('revised_change' in msg) || typeof msg.revised_change !== 'string') {
+    return schemaFail('revised_change', 'must be a string');
+  }
+  if ('status' in msg && msg.status !== 'counter') return schemaFail('status', 'must be counter');
+  for (const field of ['target_constraint', 'constraint_scope', 'duration']) {
+    if (field in msg && typeof msg[field] !== 'string') return schemaFail(field, 'must be a string');
+  }
+  return negotiationNestedPacketProblem(msg);
+}
+
+function validateNegotiation(msg) {
+  const common = checkCommonFields(msg, '');
+  if (common) return common;
+  const branches = [
+    negotiationProposeProblem,
+    negotiationAcceptProblem,
+    negotiationRejectProblem,
+    negotiationCounterProblem,
+  ];
+  const problems = branches.map((branch) => branch(msg));
+  const matched = problems.filter((problem) => problem === null).length;
+  if (matched === 1) return null;
+  if (matched > 1) return schemaFail('(root)', 'matches more than one negotiation variant');
+  // No branch matched: report the branch the message seems to aim at, so the
+  // reason names the field the sender most likely got wrong.
+  const status = msg.status;
+  let index = 0;
+  if (status === 'accept') index = 1;
+  else if (status === 'reject') index = 2;
+  else if (status === 'counter') index = 3;
+  else if ('revised_change' in msg) index = 3;
+  else if ('reason' in msg) index = 2;
+  return problems[index];
 }
 
 function schemaProblem(msg, kind) {
@@ -710,7 +752,9 @@ function noteNegotiationRound(msg, config, state) {
 }
 
 function immutableProblem(msg, coreConstraints) {
-  const isCounter = msg.status === 'counter';
+  // A counter may omit status: the schema's counter branch only requires
+  // proposal_id and revised_change.
+  const isCounter = msg.status === 'counter' || (!('status' in msg) && 'revised_change' in msg);
   const isPropose = !('status' in msg) && 'proposed_change' in msg;
   if (!isCounter && !isPropose) return null;
   const target = msg.target_constraint;

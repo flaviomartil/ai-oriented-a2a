@@ -2,13 +2,14 @@
 
 This document lists what an implementation of AI-oriented A2A v0.4 must do to interoperate, and which tests in this repository check it. It adds no wire requirements: the normative sources are [SPEC.md](../SPEC.md), [TRANSPORT.md](TRANSPORT.md) (HTTP binding and error semantics), [VERSIONING.md](VERSIONING.md), and the schemas in `schema/`.
 
-Three implementations are checked against these tests today:
+Four implementations are checked against these tests today:
 
 - the reference: `ai_oriented_a2a` plus `examples/network_dual_end.py`;
 - an independent second implementation: `second_impl/`, written from SPEC, TRANSPORT, and DATA_POLICY only, which does not import the reference code;
-- a non-Python implementation: `impls/go/`, a clean-room Go receiver and envelope ranker using the standard library only, written from SPEC.md, `schema/`, TRANSPORT, DATA_POLICY, VERSIONING, COMPLIANCE and PREREG_SELECTION §7, without reading or importing `ai_oriented_a2a/` or `second_impl/`.
+- a non-Python implementation: `impls/go/`, a clean-room Go receiver and envelope ranker using the standard library only, written from SPEC.md, `schema/`, TRANSPORT, DATA_POLICY, VERSIONING, COMPLIANCE and PREREG_SELECTION §7, without reading or importing `ai_oriented_a2a/` or `second_impl/`;
+- a JavaScript implementation: `impls/node/`, a Node.js receiver using the standard library only, written from SPEC.md, `schema/`, TRANSPORT, DATA_POLICY, VERSIONING and this document, without importing any other implementation in the repository.
 
-Authorship note: cross-language clean-room interoperability is met — `impls/go/` passes `tests/conformance/` in external mode and reproduces the Python runner's selection order on a frozen fixture. Independent third-party adoption is **not** met: the Go implementation lives in this repository and is maintained by the same maintainers (external authors: 0).
+Authorship note: cross-language clean-room interoperability is met — `impls/go/` passes `tests/conformance/` in external mode and reproduces the Python runner's selection order on a frozen fixture, and `impls/node/` passes `tests/conformance/` in external mode on Node 18/20/22. Independent third-party adoption is **not** met: both implementations live in this repository and are maintained by the same maintainers (external authors: 0).
 
 ## Shortest path for an independent implementation
 
@@ -27,7 +28,7 @@ To bring up a receiver that is not this repository's reference and check it agai
 
 4. Success means `tests/conformance/` passes in external mode with `A2A_PEER_CMD`.
 
-The conformance suite drives `POST /a2a/message`. `POST /a2a/v1` (official A2A SendMessage) is the mapping layer and not the suite entry, so an implementation that offers only `/a2a/v1` cannot run the suite as documented. The in-repo `impls/go/` and `second_impl/` receivers are same-maintainer implementations and do not count as third-party adoption.
+The conformance suite drives `POST /a2a/message`. `POST /a2a/v1` (official A2A SendMessage) is the mapping layer and not the suite entry, so an implementation that offers only `/a2a/v1` cannot run the suite as documented. The in-repo `impls/go/`, `impls/node/` and `second_impl/` receivers are same-maintainer implementations and do not count as third-party adoption.
 
 ## Message type discrimination
 
@@ -143,6 +144,13 @@ cd ../.. && A2A_CONFORMANCE_IMPLS=external A2A_PEER_CMD="/tmp/a2a-go serve --por
 ```
 
 That run gives `63 passed` (0 failed, 0 skipped), including the 16-thread concurrency case and the 8 selection-parity tests. `pytest tests/conformance/test_selection_parity.py -q` alone gives `8 passed`.
+
+The Node implementation in `impls/node/` needs Node 18 or newer and no npm dependencies:
+
+```bash
+node --test impls/node/receiver.test.js
+A2A_CONFORMANCE_IMPLS=external A2A_PEER_CMD="node impls/node/server.js serve --port {port}" pytest tests/conformance/ -q
+```
 
 **A running peer.** Point the suite at a URL and describe its configuration with `A2A_PEER_SIGN_KEY` and `A2A_PEER_REPLAY_WINDOW` (leave them unset for a peer with both checks off), and since 0.4.0 its core constraints with `A2A_PEER_CORE_CONSTRAINTS` as a JSON array (the core-constraint cases expect `["no parameter_delta"]`). Tests that need another configuration are skipped, and because the peer keeps its replay state, restart it before each run.
 

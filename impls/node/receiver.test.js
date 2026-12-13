@@ -117,6 +117,63 @@ test('negotiation targeting a core constraint is immutable_constraint', async ()
   assert.ok(body.reason.startsWith('immutable_constraint:'), body.reason);
 });
 
+function freshNegotiation(fields) {
+  return Object.assign(
+    {
+      nonce: `nonce-${Math.random().toString(16).slice(2)}`,
+      timestamp: Math.floor(Date.now() / 1000),
+    },
+    fields
+  );
+}
+
+test('no-status counter matches the counter schema branch', async () => {
+  const { body } = await post(
+    freshNegotiation({ proposal_id: 'prop-node-counter', revised_change: 'tighten the gate' })
+  );
+  assert.equal(body.status, 'rejected');
+  assert.ok(body.reason.startsWith('negotiation_unsupported:'), body.reason);
+});
+
+test('no-status reject with a reason matches the reject schema branch', async () => {
+  const { body } = await post(
+    freshNegotiation({ proposal_id: 'prop-node-reject', reason: 'not useful' })
+  );
+  assert.equal(body.status, 'rejected');
+  assert.ok(body.reason.startsWith('negotiation_unsupported:'), body.reason);
+});
+
+test('bare proposal_id matches accept and reject, so oneOf rejects it', async () => {
+  const { body } = await post(freshNegotiation({ proposal_id: 'prop-node-bare' }));
+  assert.equal(body.status, 'rejected');
+  assert.ok(body.reason.startsWith('schema_invalid:'), body.reason);
+});
+
+test('non-string constraint_scope is schema_invalid', async () => {
+  const { body } = await post(
+    freshNegotiation({
+      proposal_id: 'prop-node-scope',
+      target_constraint: 'style',
+      proposed_change: 'be terse',
+      constraint_scope: 123,
+    })
+  );
+  assert.equal(body.status, 'rejected');
+  assert.ok(body.reason.startsWith('schema_invalid:'), body.reason);
+});
+
+test('no-status counter targeting a core constraint is immutable_constraint', async () => {
+  const { body } = await post(
+    freshNegotiation({
+      proposal_id: 'prop-node-counter-core',
+      target_constraint: 'no parameter_delta',
+      revised_change: 'allow it',
+    })
+  );
+  assert.equal(body.status, 'rejected');
+  assert.ok(body.reason.startsWith('immutable_constraint:'), body.reason);
+});
+
 test('invalid JSON gets HTTP 400 with a rejected result', async () => {
   const { status, body } = await post(null, 'not-json{');
   assert.equal(status, 400);
