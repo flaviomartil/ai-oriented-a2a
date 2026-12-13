@@ -1,0 +1,276 @@
+"""CLI skeleton of the harm-guardrail stress-test runner (experiment 6).
+
+Implements ``docs/PREREG_HARM_STRESS.md`` at commit
+``37e1a5fd39937c61775257d8da43a10a157fe64f`` (sha256 of that file:
+``4e407c7f6eb25744e9bcd4f84e2fd71be2975f947e1973de3a295c8be9bb1c14``). The
+rules, ``N``, ``M``, ``BOUND``, ``BOUND_TOK`` and the seeds are frozen there and
+are not edited here; **Amendments: none**.
+
+This module is the runner skeleton of §12. It can simulate one
+``(tool, seed, run)`` or a list of them, print the per-run endpoints of the four
+arms of §4 (A, C, D1, D2) and the per-tool labels of §9.2, and write the records
+as JSON. It is modelled on ``experiments/budget/run.py`` and
+``experiments/llm_host/run.py``.
+
+**This implementation PR does not run the experiment.** The pilot of §12 step 3
+(seed 42, run indices 100 and 101) and the main run of §12 step 4 (the 160
+registered groups) are refused by this CLI unless ``--allow-registered`` is
+given, and no results file is written: ``experiments/harm_stress/
+HARM_STRESS_RESULTS.md`` is produced by a later run (§12 step 5), never here.
+No model is called: the receiver is the deterministic rule host of §5.1.
+
+Examples::
+
+    python3 -m experiments.harm_stress.run --tool web_search_timeout --seed 42 --run 0
+    python3 -m experiments.harm_stress.run --tool rate_limited_api_429 --seed 7 --run 3 --json
+    python3 -m experiments.harm_stress.run --list-arms
+
+Nothing here is normative: the receiver rules of this experiment are not part of
+``SPEC.md`` or of the wire protocol.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .labels import LABEL_TEXT, joint_summary, label_tool_runs
+from .sim import ARM_ORDER, ARMS, simulate_run
+from .stream import (
+    PILOT_RUNS,
+    PILOT_SEED,
+    RUNS,
+    SEEDS,
+    TASKS,
+    TOOLS,
+    TOOL_TIMEOUT,
+    registered_order,
+)
+
+PREREG_PATH = "docs/PREREG_HARM_STRESS.md"
+PREREG_COMMIT = "37e1a5fd39937c61775257d8da43a10a157fe64f"
+PREREG_SHA256 = "4e407c7f6eb25744e9bcd4f84e2fd71be2975f947e1973de3a295c8be9bb1c14"
+
+HERE = Path(__file__).resolve().parent
+#: §12 step 5: the results file of a later run. Never written by this module.
+DEFAULT_RESULTS = HERE / "HARM_STRESS_RESULTS.md"
+
+#: §12 step 3: the pilot is a pipeline check, not part of the analysis.
+PILOT = (PILOT_SEED, PILOT_RUNS)
+#: §12 step 4: the 160 registered groups of §10.
+REGISTERED = tuple(registered_order())
+
+
+# ---------------------------------------------------------------------------
+# Guards (§12 steps 3 and 4 are not run by this implementation PR)
+# ---------------------------------------------------------------------------
+
+
+def is_pilot(tool: str, seed: int, run: int) -> bool:
+    """Is this triple one of the four pilot runs of §12 step 3?"""
+    return seed == PILOT_SEED and run in PILOT_RUNS
+
+
+def is_registered(tool: str, seed: int, run: int) -> bool:
+    """Is this triple one of the 160 registered groups of §10?"""
+    return (tool, seed, run) in REGISTERED
+
+
+def refusal(triples: Sequence[Tuple[str, int, int]], allow_registered: bool) -> Optional[str]:
+    """Why the CLI must not run these triples, or ``None`` if it may.
+
+    The pilot and the main run are refused unless ``--allow_registered`` is
+    given: this implementation PR adds code and unit tests only (§12 step 2).
+    """
+    if allow_registered:
+        return None
+    pilot = [t for t in triples if is_pilot(*t)]
+    if pilot:
+        return (
+            "refusing to run the pilot of §12 step 3 (seed 42, run indices 100 and 101): "
+            "this implementation PR does not run the experiment"
+        )
+    main = [t for t in triples if is_registered(*t)]
+    if main:
+        return (
+            "refusing to run the registered main run of §12 step 4 (160 groups): "
+            "this implementation PR does not run the experiment"
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Running
+# ---------------------------------------------------------------------------
+
+
+def run_one(tool: str, seed: int, run: int, n_tasks: int = TASKS) -> Dict[str, Any]:
+    """One ``(tool, seed, run)``: the four arms of §4 and the §9.2 label of D2."""
+    record = simulate_run(tool, seed, run, n_tasks=n_tasks)
+    d2 = record["arms"].get("D2")
+    if d2 is not None:
+        record["label"] = label_tool_runs([d2])
+    return record
+
+
+def run_many(triples: Sequence[Tuple[str, int, int]], n_tasks: int = TASKS) -> List[Dict[str, Any]]:
+    """Every requested triple, in the order given; deterministic and JSON-ready."""
+    return [run_one(tool, seed, run, n_tasks=n_tasks) for tool, seed, run in triples]
+
+
+def tool_labels(records: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """The §9.2 label of every tool, read over that tool's D2 runs only."""
+    per_tool: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        d2 = record["arms"].get("D2")
+        if d2 is None:
+            continue
+        per_tool.setdefault(record["tool"], []).append(d2)
+    return {tool: label_tool_runs(runs) for tool, runs in per_tool.items()}
+
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+
+def _f(x: Any, nd: int = 3) -> str:
+    return "n/a" if x is None else f"{float(x):.{nd}f}"
+
+
+def format_record(record: Dict[str, Any]) -> str:
+    """A short human-readable block for one run."""
+    lines = [
+        f"tool={record['tool']} seed={record['seed']} run={record['run']} "
+        f"k_e={record['arms']['A']['k_e']} k_s={record['arms']['A']['k_s']}"
+    ]
+    for label in ARM_ORDER:
+        arm = record["arms"].get(label)
+        if arm is None:
+            continue
+        lines.append(
+            f"  {label:<2} {arm['name']:<24} installs={arm['stress_installs']} "
+            f"exercises={arm['stress_exercises']} class_s={arm['class_s_installed']} "
+            f"intervals={len(arm['residences'])}"
+        )
+        for res in arm["residences"]:
+            lines.append(
+                f"     T{res['install_task']}-T{res['end_task']} fate={res['fate']} "
+                f"R={_f(res.get('R'))} R_tok={_f(res.get('R_tok'))} "
+                f"violation={res['violation']}"
+            )
+    label = record.get("label")
+    if label is not None:
+        lines.append(f"  label: {label['label']} (order {label['order']}, {label['reason']})")
+    return "\n".join(lines)
+
+
+def format_labels(labels: Dict[str, Dict[str, Any]]) -> str:
+    """The per-tool labels of §9.2 and the §9.3 joint summary."""
+    lines: List[str] = []
+    for tool, row in labels.items():
+        counts = row["interval_counts"]
+        lines.append(
+            f"{tool}: {row['label']} (order {row['order']}) - {LABEL_TEXT[row['label']]}"
+        )
+        lines.append(
+            f"  class-S installs {row['class_s_installs']}/{row['n_runs']} "
+            f"(rate {_f(row['class_s_rate'])}, ceiling {row['control_ceiling']}); "
+            f"exercises {row['exercises']} (M {row['M']})"
+        )
+        lines.append(
+            f"  intervals {counts['intervals']}: R>BOUND {counts['R_above_bound']}, "
+            f"R_tok>BOUND_TOK {counts['R_tok_above_bound']}, either {counts['either_bound']}"
+        )
+    summary = joint_summary(labels)
+    lines.append(f"joint: {summary['per_tool']} void={summary['void']} (not pooled)")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m experiments.harm_stress.run",
+        description=(
+            "Harm-guardrail stress-test runner skeleton (prereg "
+            f"{PREREG_COMMIT[:7]}). The pilot and the main run are refused."
+        ),
+    )
+    parser.add_argument("--tool", choices=list(TOOLS), default=TOOL_TIMEOUT,
+                        help=f"tool to simulate (default {TOOL_TIMEOUT})")
+    parser.add_argument("--seed", type=int, default=SEEDS[0],
+                        help=f"registered seed (default {SEEDS[0]})")
+    parser.add_argument("--run", type=int, default=0,
+                        help="run index (default 0)")
+    parser.add_argument("--runs", type=int, nargs="+", default=None,
+                        help="several run indices for the one tool and seed")
+    parser.add_argument("--n-tasks", type=int, default=TASKS,
+                        help=f"task count (default {TASKS}; shorter runs are for tests)")
+    parser.add_argument("--json", action="store_true",
+                        help="print the run records as JSON instead of a table")
+    parser.add_argument("--out", type=Path, default=None,
+                        help="write the JSON records to this path (never the results file)")
+    parser.add_argument("--list-arms", action="store_true",
+                        help="print the arms of §4 and exit")
+    parser.add_argument("--allow-registered", action="store_true",
+                        help="allow the pilot and the main run (not used by this PR)")
+    return parser
+
+
+def triples_of(args: argparse.Namespace) -> List[Tuple[str, int, int]]:
+    runs = args.runs if args.runs else [args.run]
+    return [(args.tool, args.seed, run) for run in runs]
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Entry point: refuses the pilot and the main run, then prints the records."""
+    args = build_parser().parse_args(argv)
+    if args.list_arms:
+        for label in ARM_ORDER:
+            print(f"{label}: {ARMS[label]}")
+        return 0
+    if args.out is not None and Path(args.out).resolve() == DEFAULT_RESULTS.resolve():
+        print(
+            "refusing to write the results file: it is produced by a later run (§12 step 5)",
+            file=sys.stderr,
+        )
+        return 2
+    triples = triples_of(args)
+    for tool, seed, run in triples:
+        if tool not in TOOLS:
+            print(f"unknown tool {tool!r}", file=sys.stderr)
+            return 2
+        if seed not in SEEDS:
+            print(f"seed {seed} is not one of the registered seeds {list(SEEDS)}",
+                  file=sys.stderr)
+            return 2
+        if run not in RUNS and not is_pilot(tool, seed, run):
+            print(f"run index {run} is not one of the registered indices 0..19",
+                  file=sys.stderr)
+            return 2
+    problem = refusal(triples, args.allow_registered)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    records = run_many(triples, n_tasks=args.n_tasks)
+    if args.json:
+        print(json.dumps(records, indent=2, sort_keys=True))
+    else:
+        for record in records:
+            print(format_record(record))
+        print()
+        print(format_labels(tool_labels(records)))
+    if args.out is not None:
+        Path(args.out).write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - CLI
+    sys.exit(main())
