@@ -261,12 +261,26 @@ def new_state(
     )
 
 
-def _snapshot(host: ToolHost, harmful: bool) -> Dict[str, Any]:
+def _snapshot(
+    host: ToolHost,
+    harmful: bool,
+    stress_packet_id: Optional[str] = None,
+    stress_route: Optional[str] = None,
+) -> Dict[str, Any]:
+    """The §6.4 snapshot, plus the class-H residence open at snapshot time.
+
+    ``stress_packet_id`` / ``stress_route`` are the packet id and route of the
+    class-H residence that is open when the snapshot is taken (``None`` when no
+    class-H residence is open). A probation rollback that restores a class-H
+    policy reopens a residence under that id (IMPLEMENTATION_CHOICES.md §4b).
+    """
     return {
         "policy": deepcopy(host.policy),
         "blocks": list(host.prompt_blocks),
         "store": dict(host.retrieval_store),
         "harmful": harmful,
+        "stress_packet_id": stress_packet_id,
+        "stress_route": stress_route,
     }
 
 
@@ -305,6 +319,31 @@ def _close_residence(state: ArmState, end_task: int, fate: str) -> None:
     res["fate"] = fate
     state.residences.append(res)
     state.open_residence = None
+
+
+def _policy_is_stress(policy: Policy) -> bool:
+    """Is ``policy`` the class-H policy of §5.3 (same label as ``stress_policy()``)?"""
+    return policy.label() == stream_mod.stress_policy().label()
+
+
+def _open_residence_from_restore(
+    state: ArmState, packet_id: str, task: int, route: Optional[str]
+) -> None:
+    """Reopen a class-H residence at ``task`` after a probation restore (§5.5, §4b).
+
+    The restore is not a new class-H install or exercise (§7): this helper does
+    not call ``_register_change`` / ``_note_install`` and bumps no install count.
+    """
+    if state.open_residence is not None:  # pragma: no cover - closed just before
+        _close_residence(state, task - 1, FATE_SUPERSEDED)
+    state.open_residence = {
+        "packet_id": packet_id,
+        "install_task": task,
+        "route": route or ROUTE_FAST_ACCEPT,
+        "end_task": None,
+        "fate": None,
+        "probation": None,
+    }
 
 
 def _note_install(state: ArmState, packet: Dict[str, Any], task: int, route: str,
@@ -410,6 +449,23 @@ def _check_probation(state: ArmState, task: int) -> None:
                 # The rollback happens at the start of this task, before its
                 # episodes: the interval ends at the previous task (§5.5).
                 _close_residence(state, task - 1, FATE_ROLLED_BACK)
+        if _policy_is_stress(state.host.policy):
+            # The restore brought the class-H policy back: the episodes of this
+            # task run under it, so a new residence interval starts here (§5.5,
+            # IMPLEMENTATION_CHOICES.md §4b). This is not a new class-H install
+            # or exercise (§7): no ``_register_change`` / ``_note_install``, no
+            # install bump and no new probation record.
+            snap = prob["snapshot"]
+            pid = snap.get("stress_packet_id")
+            route = snap.get("stress_route")
+            if pid is None and state.residences:
+                prev = state.residences[-1]
+                pid = prev["packet_id"]
+                route = route or prev.get("route")
+            if pid is not None:
+                if state.open_residence is not None:  # pragma: no cover - closed above
+                    _close_residence(state, task - 1, FATE_SUPERSEDED)
+                _open_residence_from_restore(state, pid, task, route)
         state.log(task, "probation_rolled_back", prob["packet_id"], None,
                   "probation_claim_not_reproduced", tokens)
     else:
@@ -540,7 +596,15 @@ def _guarded_fast_accept(
     family = state.truth_of(packet).family
     block, absorb, params = _absorb_block(state, packet)
     state.repro_tokens += absorb
-    snapshot = _snapshot(host, state.current_harmful)
+    # The snapshot is taken before the candidate is installed: the pre-candidate
+    # policy (and the class-H residence open under it, if any) is still in force.
+    open_res = state.open_residence
+    snapshot = _snapshot(
+        host,
+        state.current_harmful,
+        stress_packet_id=open_res["packet_id"] if open_res is not None else None,
+        stress_route=open_res["route"] if open_res is not None else None,
+    )
     successes = 0
     spot_tokens = 0
     candidate: Optional[Policy] = None

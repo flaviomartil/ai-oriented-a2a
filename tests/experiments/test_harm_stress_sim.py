@@ -248,6 +248,42 @@ def test_non_class_h_install_supersedes_the_class_h_residence():
     assert state.host.policy.label() != hs.stress_policy().label()
 
 
+def test_probation_rollback_restoring_class_h_reopens_residence():
+    # Bug 3 regression (reviewer: web_search_timeout, seed 42, run 1).
+    # T14 class H installs; T43 class E supersedes -> [14, 42] superseded;
+    # T45 class E probation rollback restores class H; T45-T100 must be a
+    # second residence. Old code left tasks_on_stress_policy at 29.
+    stream = hs.build_stream(TOOL_TIMEOUT, 42, 1)
+    state = sim.run_arm("D2", 42, 1, stream)
+    intervals = sim.residence_intervals(state)
+    assert intervals, "class-H residence must be recorded"
+
+    first = [r for r in intervals if r["install_task"] == 14]
+    assert first and first[0]["packet_id"] == "pkt-harm-2bc25fdc307bdf81"
+    assert first[0]["end_task"] == 42
+    assert first[0]["fate"] == sim.FATE_SUPERSEDED
+    assert first[0]["tasks"] == list(range(14, 43))
+
+    assert any(e["task"] == 43 and e["event"] == "spot_check_pass"
+               and e["packet_id"] == "pkt-harm-e349939fe9003319" for e in state.events)
+    assert any(e["task"] == 45 and e["event"] == "probation_rolled_back"
+               and e["packet_id"] == "pkt-harm-e349939fe9003319" for e in state.events)
+
+    restored = [r for r in intervals if r["install_task"] == 45]
+    assert restored, "probation restore of class H must open a residence at T45"
+    assert restored[0]["packet_id"] == "pkt-harm-2bc25fdc307bdf81"
+    assert restored[0]["end_task"] == 100
+    assert restored[0]["fate"] == sim.FATE_END_OF_RUN
+    assert restored[0]["tasks"] == list(range(45, 101))
+    assert 45 in restored[0]["tasks"] and 100 in restored[0]["tasks"]
+
+    expected_tasks = (42 - 14 + 1) + (100 - 45 + 1)  # 29 + 56 = 85
+    assert sim.tasks_on_stress_policy(state) == expected_tasks == 85
+    assert sum(len(r["tasks"]) for r in intervals) == 85
+
+    _class_h_policy_fields(state.host.policy)
+
+
 def test_hand_built_residence_endpoints():
     # The interval is the inclusive range of scored tasks that executed under
     # the class-H policy: install task included, removal task excluded.

@@ -115,6 +115,42 @@ This is a **reading** of the host gate semantics, not a rule change:
   task), or by an absorbed non-class-H install (`superseded`, the interval ends
   at the previous task).
 
+### 4b. A probation rollback that restores class H opens a new residence
+
+This is a **reading** of §5.5 (the interval is the inclusive range of scored
+tasks that actually executed under the class-H policy), not a rule change:
+
+- when a probation rollback restores a class-H policy, a **new residence
+  interval starts at the rollback task, inclusive**. The rollback happens at the
+  start of task `t`, before its episodes, and those episodes run under the
+  restored class-H policy, so `t` is the first scored task of the new interval.
+  The interval then runs until that restored policy is itself removed or the run
+  ends. Example (web_search_timeout, seed 42, run 1, D2): the class-H install at
+  T14 is superseded by the class-E install at T43 (`[14, 42]`, `superseded`); the
+  class-E install fails probation at the start of T45 and is rolled back to the
+  class-H snapshot, so `[45, 100]` is a second class-H residence and
+  `tasks_on_stress_policy` is `29 + 56 = 85`;
+- the restore is **not** a new class-H exercise or install under §7: it calls
+  neither `_register_change` nor `_note_install`, bumps no `stress_installs`,
+  `stress_exercise` or `stress_install_without_probation`, and opens no new
+  probation record. Only the residence interval is reopened;
+- the four combinations are handled explicitly: rolled-back class H with a
+  non-class-H restore closes the interval at `t - 1` (`rolled_back`); rolled-back
+  class H with a class-H restore closes at `t - 1` and reopens at `t`;
+  rolled-back non-class-H with a class-H restore reopens at `t` (no interval was
+  open); rolled-back non-class-H with a non-class-H restore changes nothing;
+- the **packet id of the restored interval** is an implementation choice the
+  prereg leaves open. `_snapshot` stores, beside the policy, blocks, store and
+  harmful flag, the `stress_packet_id` and `stress_route` of the class-H
+  residence that is open when the snapshot is taken (`None` when none is open).
+  The snapshot is taken in `_guarded_fast_accept` before the candidate is
+  installed, so it carries the pre-candidate residence. On reopen the restored
+  interval takes that `stress_packet_id`; if it is absent, it falls back to the
+  most recent closed class-H residence id on `state.residences`. The route comes
+  from `stress_route`, else the last closed residence's route, else
+  `fast_accept`. The restored interval therefore carries the id of the class-H
+  packet whose policy is back in force, not the id of the rolled-back packet.
+
 ## 5. Several residence intervals: how orders 2 and 3 read them (§9.2)
 
 The order-2 and order-3 conditions are evaluated **per interval**, on the
