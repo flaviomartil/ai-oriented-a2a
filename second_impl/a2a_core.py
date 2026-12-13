@@ -682,9 +682,14 @@ class NegotiationLimits:
 
 
 def immutable_problem(msg: Message, core_constraints: Iterable[str]) -> Optional[str]:
-    """``immutable_constraint:`` reason if a propose/counter targets a core constraint."""
+    """``immutable_constraint:`` reason if a propose/counter targets a core constraint.
+
+    A counter may omit ``status`` when it carries ``revised_change`` (the schema
+    does not require ``status`` on the counter branch); accept and reject are
+    never checked.
+    """
     is_counter = msg.get("status") == "counter"
-    is_propose = "status" not in msg and "proposed_change" in msg
+    is_propose = "status" not in msg and ("proposed_change" in msg or "revised_change" in msg)
     target = msg.get("target_constraint")
     if not (is_counter or is_propose) or not isinstance(target, str):
         return None

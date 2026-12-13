@@ -229,6 +229,34 @@ def test_reference_immutable_only_for_propose_and_counter():
     assert ref["packet_ref"] == "pkt-offer-7f3a"
 
 
+def test_immutable_for_counter_without_status():
+    # The schema does not require status on the counter branch, so a counter
+    # that carries revised_change and omits status must still be checked.
+    no_status_core = {"proposal_id": "p", "revised_change": "x", "target_constraint": CORE}
+    ref = immutable_constraint_rejection(no_status_core, [CORE])
+    assert ref is not None and ref["reason"].startswith("immutable_constraint:")
+    assert (core.immutable_problem(no_status_core, [CORE]) or "").startswith("immutable_constraint:")
+
+    no_status_with = _counter(target=CORE)
+    ref = immutable_constraint_rejection(no_status_with, [CORE])
+    assert ref is not None and ref["reason"].startswith("immutable_constraint:")
+    assert (core.immutable_problem(no_status_with, [CORE]) or "").startswith("immutable_constraint:")
+
+    no_status_other = {"proposal_id": "p", "revised_change": "x", "target_constraint": CORE.upper()}
+    assert immutable_constraint_rejection(no_status_other, [CORE]) is None
+    assert core.immutable_problem(no_status_other, [CORE]) is None
+
+    no_status_no_target = {"proposal_id": "p", "revised_change": "x"}
+    assert immutable_constraint_rejection(no_status_no_target, [CORE]) is None
+    assert core.immutable_problem(no_status_no_target, [CORE]) is None
+
+    # Accept and reject are never checked, even when they carry a target.
+    for status in ("accept", "reject"):
+        msg = {"proposal_id": "p", "status": status, "target_constraint": CORE}
+        assert immutable_constraint_rejection(msg, [CORE]) is None
+        assert core.immutable_problem(msg, [CORE]) is None
+
+
 # --- parity -------------------------------------------------------------------
 
 
@@ -273,6 +301,14 @@ SEQUENCES = {
         _counter("n4", "f"),
     ],
     "no_negotiation_id": [_counter(None, f"q{i}") for i in range(6)],
+    "counter_without_status_immutable": [
+        _propose("tool_whitelist", "n5", "a"),
+        {"proposal_id": "b", "negotiation_id": "n5", "revised_change": "x"},
+        {"proposal_id": "c", "negotiation_id": "n5", "revised_change": "x", "target_constraint": CORE},
+        {"proposal_id": "d", "negotiation_id": "n5", "revised_change": "x", "target_constraint": "other"},
+        {"proposal_id": "e", "negotiation_id": "n5", "revised_change": "x", "target_constraint": CORE},
+        {"proposal_id": "f", "revised_change": "x", "target_constraint": CORE},
+    ],
 }
 
 
@@ -294,6 +330,19 @@ def test_expected_decisions_for_mixed_chain():
         "negotiation_limit",
         "immutable_constraint",
         "negotiation_unsupported",
+    ]
+
+
+def test_expected_decisions_for_counter_without_status_immutable():
+    limits = core.NegotiationLimits()
+    got = [_second_decide(limits, m, [CORE])[0] for m in SEQUENCES["counter_without_status_immutable"]]
+    assert got == [
+        "negotiation_unsupported",
+        "negotiation_unsupported",
+        "immutable_constraint",
+        "negotiation_limit",
+        "negotiation_limit",
+        "immutable_constraint",
     ]
 
 

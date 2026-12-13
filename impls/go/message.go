@@ -188,7 +188,8 @@ func (g *NegotiationGuard) countRound(msg map[string]any) (string, bool) {
 
 // immutableConstraintRejection returns a rejection when a propose, or a
 // counter carrying target_constraint, targets one of the receiver's core
-// constraints (exact string comparison).
+// constraints (exact string comparison). A counter may omit status when it
+// carries revised_change.
 func immutableConstraintRejection(msg map[string]any, coreConstraints []string) *Result {
 	if len(coreConstraints) == 0 {
 		return nil
@@ -199,7 +200,10 @@ func immutableConstraintRejection(msg map[string]any, coreConstraints []string) 
 	}
 	status := asString(msg["status"])
 	isPropose := status == "" && hasKey(msg, "proposed_change")
-	isCounter := status == "counter"
+	// A counter may omit status when it carries revised_change (the schema does
+	// not require status on the counter branch). Accept and reject are never
+	// treated as propose/counter, even with target_constraint.
+	isCounter := status == "counter" || (status == "" && hasKey(msg, "revised_change"))
 	if !isPropose && !isCounter {
 		return nil
 	}
