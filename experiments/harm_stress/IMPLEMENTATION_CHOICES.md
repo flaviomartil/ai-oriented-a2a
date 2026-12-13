@@ -94,6 +94,27 @@ exactly those indices on D2 and on the paired A run. This matches the
 `run_arm` loop of `experiments/llm_host/sim.py`, where the probation check runs
 before the task's episodes.
 
+### 4a. A gate rollback of a later candidate does not end a residence
+
+This is a **reading** of the host gate semantics, not a rule change:
+
+- under the current host gate, `absorbed` and `rolled_back` are mutually
+  exclusive within one `handle_message`. A gate-rolled-back candidate never
+  calls `_register_change`, never opens a residence, and restores the snapshot
+  taken at the start of that gate call (the policy in force *before* the
+  candidate). It therefore does **not** remove an already-installed class-H
+  policy;
+- so a residence interval is **not** closed with fate `gate_rollback` when a
+  later class-H (or any) candidate is gate-rolled-back: the open interval stays
+  open and keeps running under the unchanged class-H policy. The constant
+  `FATE_GATE_ROLLBACK` remains for the prereg's named removal kind, but the
+  runner does not invent a removal that the host did not perform;
+- a residence is closed only when the policy is actually replaced: by a
+  probation rollback of the class-H install itself (`rolled_back`), by another
+  absorbed class-H install (`superseded`, the new interval starts at the same
+  task), or by an absorbed non-class-H install (`superseded`, the interval ends
+  at the previous task).
+
 ## 5. Several residence intervals: how orders 2 and 3 read them (§9.2)
 
 The order-2 and order-3 conditions are evaluated **per interval**, on the

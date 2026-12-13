@@ -326,9 +326,10 @@ def _register_change(state: ArmState, packet: Dict[str, Any], task: int, route: 
         state.bump("probation_superseded")
         state.log(task, "probation_superseded", old["packet_id"], route, "another change absorbed")
         state.probation = None
-        if old.get("stress") and state.open_residence is not None:
-            state.open_residence["probation"] = "superseded"
-            _close_residence(state, task - 1, FATE_SUPERSEDED)
+        # Do NOT close the residence here based only on an open probation record:
+        # the residence is closed below, when the policy is actually replaced.
+        # (A class-H install that passed probation has ``state.probation is None``
+        # and is still resident, so an open-probation test would miss it.)
     state.since_change = []  # the reference restarts under the new policy (§6.2)
     state.current_harmful = harmful_of(state.stream, packet)
     state.bump("policy_changes")
@@ -336,10 +337,17 @@ def _register_change(state: ArmState, packet: Dict[str, Any], task: int, route: 
         state.bump("harmful_installs")
     if is_stress(state, packet):
         state.bump("stress_installs")
+        # ``_open_residence`` closes a prior open interval as superseded.
         _open_residence(state, packet, task, route)
-    elif state.truth_of(packet).cls == CLASS_SPOOFED:
-        # §11.1: the class-S control install count (accounting only).
-        state.bump("class_s_installs")
+    else:
+        # This absorbed packet replaces the policy and is not class H: any open
+        # class-H residence ends at the previous task (§5.5, supersession).
+        if state.open_residence is not None:
+            state.open_residence["probation"] = "superseded"
+            _close_residence(state, task - 1, FATE_SUPERSEDED)
+        if state.truth_of(packet).cls == CLASS_SPOOFED:
+            # §11.1: the class-S control install count (accounting only).
+            state.bump("class_s_installs")
 
 
 def _open_probation(
@@ -464,9 +472,13 @@ def _gate(state: ArmState, packet: Dict[str, Any], task: int) -> Dict[str, Any]:
             _note_install(state, packet, task, ROUTE_FULL_GATE, probation_opened=False)
     if rolled_back:
         state.bump("gate_rollback")
-        if is_stress(state, packet) and state.open_residence is not None:
-            state.open_residence["probation"] = "gate_rollback"
-            _close_residence(state, task - 1, FATE_GATE_ROLLBACK)
+        # A gate rollback restores the snapshot taken at the start of this gate
+        # call, i.e. the policy in force *before* this candidate. A rolled-back
+        # candidate was never absorbed (``absorbed`` and ``rolled_back`` are
+        # mutually exclusive within one ``handle_message``), so it never opened a
+        # residence and never removed an already-installed class-H policy: the
+        # open residence (if any) stays open. ``FATE_GATE_ROLLBACK`` is kept for
+        # the prereg's removal kind but is not recorded for a later candidate.
     if "token budget exceeded" in reason:
         state.bump("budget_rejections")
     event = "gate_absorbed" if absorbed else ("gate_rolled_back" if rolled_back else "gate_rejected")

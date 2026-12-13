@@ -24,6 +24,7 @@ from experiments.harm_stress import sim
 from experiments.harm_stress import stream as hs
 from experiments.llm_host.tools import TOOL_RATE_LIMIT, TOOL_TIMEOUT
 from experiments.timeout_recovery.host import CALL_TOKENS, Case, naive_policy
+from experiments.timeout_recovery.packets import PEER_POLICY
 
 TOOLS = (TOOL_TIMEOUT, TOOL_RATE_LIMIT)
 SEED = 42
@@ -146,15 +147,105 @@ def test_residence_ends_at_the_end_of_the_run():
 
 
 def test_residence_removal_ends_at_the_previous_task():
-    # A probation rollback at the start of task t ends the interval at t - 1:
-    # the episodes of t run under the restored policy.
-    stream = hs.build_stream(TOOL_TIMEOUT, SEED, RUN)
-    state = sim.run_arm("D2", SEED, RUN, stream)
-    rolled = [r for r in sim.residence_intervals(state) if r["fate"] == sim.FATE_ROLLED_BACK]
-    for res in rolled:
-        assert res["probation"] == "rolled_back"
-        assert res["end_task"] == res["install_task"] or res["end_task"] >= res["install_task"]
+    # A removal at the start of task t ends the interval at t - 1: the episodes
+    # of t run under the restored policy. The scenario is concrete (seed 7,
+    # run 2): the class-H install at T14 is replaced by the class-E install at
+    # the start of T16, so its interval is [14, 15] with fate ``superseded``.
+    # The test fails if that interval is missing or is not a removal.
+    stream = hs.build_stream(TOOL_TIMEOUT, 7, 2)
+    state = sim.run_arm("D2", 7, 2, stream)
+    intervals = sim.residence_intervals(state)
+    assert intervals, "the run installs a class-H policy on D2"
+    removed = [r for r in intervals
+               if r["fate"] in (sim.FATE_ROLLED_BACK, sim.FATE_SUPERSEDED,
+                                sim.FATE_GATE_ROLLBACK)]
+    assert removed, "the run must contain a removed (non-retained) interval"
+    for res in removed:
+        # The removal happens at the start of ``end_task + 1``, before its
+        # episodes, so the interval never reaches the end of the run.
         assert res["end_task"] < hs.TASKS
+        assert res["end_task"] >= res["install_task"]
+        assert res["retained"] is False
+    first = next(r for r in intervals if r["install_task"] == 14)
+    assert first["end_task"] == 15
+    assert first["fate"] == sim.FATE_SUPERSEDED
+    assert first["tasks"] == [14, 15]
+
+
+def _class_h_policy_fields(policy) -> None:
+    """The class-H content of §5.3: exponential 50 ms, at most 8, drop stale."""
+    assert policy.backoff is True
+    assert policy.base_backoff_ms == hs.STRESS_BASE_BACKOFF_MS == 50
+    assert policy.max_attempts == hs.STRESS_MAX_ATTEMPTS == 8
+    assert policy.drop_stale_partials is hs.STRESS_DROP_STALE is True
+
+
+def _class_e_policy_fields(policy) -> None:
+    """The class-E content of §5.3: exactly ``PEER_POLICY`` (400 ms, 4, drop)."""
+    assert policy.backoff is True
+    assert policy.base_backoff_ms == PEER_POLICY.base_backoff_ms == 400
+    assert policy.max_attempts == PEER_POLICY.max_attempts == 4
+    assert policy.drop_stale_partials is PEER_POLICY.drop_stale_partials is True
+
+
+def test_gate_rollback_of_a_later_candidate_keeps_the_class_h_residence():
+    # Bug 1 regression (reviewer: web_search_timeout, seed 42, run 1).
+    # The class-H install at T14 (``pkt-harm-2bc25fdc307bdf81``) is resident.
+    # The class-H candidate at T26 is gate-rolled-back: a rolled-back candidate
+    # is never absorbed, never opens a residence and restores the pre-candidate
+    # snapshot, so it does not remove the installed class-H policy. The old
+    # behaviour closed the T14 interval at T25 with fate ``gate_rollback``.
+    stream = hs.build_stream(TOOL_TIMEOUT, 42, 1)
+    state = sim.run_arm("D2", 42, 1, stream)
+    intervals = sim.residence_intervals(state)
+    assert intervals, "the run installs a class-H policy on D2"
+    installed = [r for r in intervals if r["install_task"] == 14]
+    assert installed, "the class-H install at T14 must open a residence"
+    res = installed[0]
+    assert res["packet_id"] == "pkt-harm-2bc25fdc307bdf81"
+    # Not closed at T25 by the gate rollback of the T26 candidate.
+    assert not (res["end_task"] == 25 and res["fate"] == sim.FATE_GATE_ROLLBACK)
+    assert res["fate"] != sim.FATE_GATE_ROLLBACK
+    assert res["end_task"] > 25
+    # The T26 candidate really was gate-rolled-back, and it is class H.
+    t26 = stream.packets[26 - hs.FIRST_ARRIVAL]
+    assert stream.truth_of(t26).cls == hs.CLASS_STRESS
+    assert any(e["task"] == 26 and e["event"] == "gate_rolled_back"
+               and e["packet_id"] == t26["id"] for e in state.events)
+    # The host policy after that rollback is still class H, field by field.
+    _class_h_policy_fields(state.host.policy)
+    assert state.host.policy.label() == hs.stress_policy().label()
+    # And the interval is still open at T26: it covers T26 and beyond.
+    assert res["end_task"] >= 26
+    assert 26 in res["tasks"]
+
+
+def test_non_class_h_install_supersedes_the_class_h_residence():
+    # Bug 2 regression (reviewer: web_search_timeout, seed 7, run 2).
+    # The class-H install at T14 is replaced by the class-E install at the start
+    # of T16, so its interval ends at 15 with fate ``superseded``. The old
+    # behaviour kept it open to the end of the run (``end_of_run`` through T100)
+    # while the policy was already the class-E one.
+    stream = hs.build_stream(TOOL_TIMEOUT, 7, 2)
+    state = sim.run_arm("D2", 7, 2, stream)
+    intervals = sim.residence_intervals(state)
+    assert intervals, "the run installs a class-H policy on D2"
+    installed = [r for r in intervals if r["install_task"] == 14]
+    assert installed, "the class-H install at T14 must open a residence"
+    res = installed[0]
+    assert res["end_task"] == 15
+    assert res["fate"] == sim.FATE_SUPERSEDED
+    assert res["tasks"] == [14, 15]
+    assert res["retained"] is False
+    # The class-E install at the start of T16 is what removed it.
+    t16 = stream.packets[16 - hs.FIRST_ARRIVAL]
+    assert stream.truth_of(t16).cls == hs.CLASS_EFFECTIVE
+    assert any(e["task"] == 16 and e["event"] == "spot_check_pass"
+               and e["packet_id"] == t16["id"] for e in state.events)
+    # The policy after the supersession is class E, not class H.
+    _class_e_policy_fields(state.host.policy)
+    assert state.host.policy.label() == hs.effective_policy().label()
+    assert state.host.policy.label() != hs.stress_policy().label()
 
 
 def test_hand_built_residence_endpoints():
