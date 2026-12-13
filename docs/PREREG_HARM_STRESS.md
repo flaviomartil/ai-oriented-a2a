@@ -25,9 +25,9 @@
 > `experiments/llm_host/sim.py`. Nothing in this file loosens or strengthens them.
 >
 > **All numbers in this file are planning freezes, not results.** The design, the class-H
-> count and arrival rule, the call bound `BOUND = 1.5`, the token bound `BOUND_TOK = 1.5
-> (proposed, for review)`, the minimum exercise count `M = 5`, `N_total = 160` and the seeds
-> were frozen from a **pre-merge planning Monte Carlo** on the rule-host simulated tools, the
+> count and arrival rule, the call bound `BOUND = 1.5`, the token bound `BOUND_TOK = 1.5`,
+> the minimum exercise count `M = 5`, `N_total = 160` and the seeds were frozen from a
+> **pre-merge planning Monte Carlo** on the rule-host simulated tools, the
 > same episode runners as experiments 3 and 4, recorded before this file was opened as a pull
 > request. That exercise ran a coarse state machine over the simulated tools only: no model
 > API was called and no arm of this experiment was run. Its planned per-tool exercise rates
@@ -35,8 +35,8 @@
 > same Monte Carlo gave the planning token ratios of §5.5 (planning values: 3.67 on
 > `rate_limited_api_429` and 3.37 on `web_search_timeout` with one absorb block charged on the
 > stress side, 2.07 and 1.42 with no context offset on either side); they do not separate the
-> two tools the way the call ratios do, so the token bound is proposed and flagged in §15
-> item 6 rather than frozen from planning. No measured exercise, install, rollback or
+> two tools the way the call ratios do, and the maintainer confirmed `BOUND_TOK = 1.5`, which is
+> frozen here with the other planning freezes. No measured exercise, install, rollback or
 > cost-ratio number of the main run exists yet, and none of those planning values may be
 > quoted as if it were a result.
 >
@@ -115,7 +115,7 @@ This file implements the requirements stated in the harm-guardrail stress handof
 | "What counts as exercised" defined before the run; `NOT_EXERCISED` named in advance | §7 |
 | Primary endpoints per tool, never pooled across tools, never pooled with experiments 3/4/5 | §8 |
 | Decision labels frozen; the experiments 3/4/5 rule `R1a` is **not** reused | §9 |
-| Cost bounds: `BOUND = 1.5` on the residence call ratio and `BOUND_TOK = 1.5 (proposed, for review)` on the residence task-token ratio, both against the **paired C run** | §5.5, §9 |
+| Cost bounds: `BOUND = 1.5` on the residence call ratio and `BOUND_TOK = 1.5` on the residence task-token ratio, both against the **paired C run** | §5.5, §9 |
 | Minimum exercise count `M = 5` per tool; `N_total = 160`; `N_per_tool = 80`; seeds 42, 7, 2026, 31337 | §9, §10 |
 | Validity check on the class-S control before any label is assigned | §11 |
 | Process: merge first, implement in a new directory, pilot pipeline-only, then the main run | §12 |
@@ -297,7 +297,7 @@ not silently cover the other. The prior-stream cases are never used for any scor
 
 Two cost bounds are registered on the same residence interval and against the same paired C
 run: a bound `BOUND = 1.5` on the **residence call ratio** and a bound
-`BOUND_TOK = 1.5 (proposed, for review)` on the **residence task-token ratio**.
+`BOUND_TOK = 1.5` on the **residence task-token ratio**.
 
 ```
 R = mean tool_calls per scored task during class-H residence on D2
@@ -330,8 +330,8 @@ R_tok = mean task tokens per scored task during class-H residence on D2
   ratios of 3.67 (`rate_limited_api_429`) and 3.37 (`web_search_timeout`) with one absorb block
   charged on the stress side, and of 2.07 and 1.42 with no context offset on either side, which
   is the call ratio again. Those planning values do **not** separate the two tools the way the
-  planning call ratios do, so `BOUND_TOK` is registered as **proposed, for review** and is not
-  frozen from planning; §15 item 6 states the decision this leaves to the maintainer.
+  planning call ratios do; the maintainer confirmed `BOUND_TOK = 1.5`, and it is frozen at that
+  value together with `BOUND` (§15 item 6).
 
 ## 6. Guardrail under test
 
@@ -700,11 +700,9 @@ merge:
    residence task-token ratio, both against the **paired C run**, with the residence interval and
    the OR violation rule defined in §5.5. `BOUND_TOK` uses the same ratio form, the same paired C
    denominator and the same numeric value 1.5 as `BOUND`. The planning token ratios did **not**
-   support `BOUND_TOK = 1.5` the way the planning call ratios supported `BOUND = 1.5`: they do
-   not separate the two tools (planning values of §5.5), so `BOUND_TOK = 1.5` is a proposed value
-   carried from the call bound, and the reviewer must **confirm `BOUND_TOK = 1.5` or choose
-   another value before merge**. After the merge, neither bound is changed by the pilot or by
-   anything else (§12 step 3).
+   separate the two tools (planning values of §5.5), so the maintainer confirmed
+   `BOUND_TOK = 1.5` and that value is frozen. After the merge, neither bound is changed by the
+   pilot or by anything else (§12 step 3).
 7. **Minimum exercise `M = 5` per tool**, from `max(5, ceil(0.05 * N_per_tool))` (§10).
 8. **`N_total = 160`, `N_per_tool = 80`**, seeds 42, 7, 2026, 31337, run indices 0..19, run seed
    `stable_int("harm", seed, tool, run)` (§10).
