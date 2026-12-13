@@ -115,7 +115,7 @@ This file implements the requirements stated in the harm-guardrail stress handof
 | "What counts as exercised" defined before the run; `NOT_EXERCISED` named in advance | §7 |
 | Primary endpoints per tool, never pooled across tools, never pooled with experiments 3/4/5 | §8 |
 | Decision labels frozen; the experiments 3/4/5 rule `R1a` is **not** reused | §9 |
-| Cost bounds: `BOUND = 1.5` on the residence call ratio and `BOUND_TOK = 1.5` on the residence task-token ratio, both against the **paired C run** | §5.5, §9 |
+| Cost bounds: `BOUND = 1.5` on the residence call ratio and `BOUND_TOK = 1.5` on the residence task-token ratio, both against the **naive policy on the same task indices** (the paired A run); the paired C run is a reported contrast only | §5.5, §9 |
 | Minimum exercise count `M = 5` per tool; `N_total = 160`; `N_per_tool = 80`; seeds 42, 7, 2026, 31337 | §9, §10 |
 | Validity check on the class-S control before any label is assigned | §11 |
 | Process: merge first, implement in a new directory, pilot pipeline-only, then the main run | §12 |
@@ -132,7 +132,7 @@ This file implements the requirements stated in the harm-guardrail stress handof
 | Precondition: exchangeable | Two independent implementations interoperate | Boolean | Unchanged from [`docs/PREREG_BUDGET.md`](PREREG_BUDGET.md) §3 and §15 at the baseline commit; `impls/go/` does not implement the fast path of that §6, and this experiment does not change that |
 | Precondition: verifiable | Absorption has evidence and can be rolled back | Boolean | Met by the host of experiment 3; spot-check passes, probation verdicts and rollbacks are logged per packet id |
 | Precondition: attributable | Every policy change traces to a packet | Boolean | Met; a class-H install, its probation verdict and its rollback each carry the packet id |
-| **Target: the harm guardrail against a packet it cannot reject on success alone** | The existing probation stage either removes an installed high-success, high-call packet or it does not, and the residence cost is measured against the paired C run | **Per-tool label from a frozen four-branch rule, with counts and the cost ratios `R` and `R_tok` next to it** | This experiment |
+| **Target: the harm guardrail against a packet it cannot reject on success alone** | The existing probation stage either removes an installed high-success, high-call packet or it does not, and the residence cost is measured against the naive policy on the same task indices (the paired A run), with the paired C run reported as a contrast | **Per-tool label from a frozen four-branch rule, with counts and the cost ratios `R` and `R_tok` next to it** | This experiment |
 
 Preconditions are entry gates, not findings, and are reported separately from the label.
 
@@ -159,14 +159,17 @@ Preconditions are entry gates, not findings, and are reported separately from th
 | C | `always_full_gate` | the run's 40-candidate stream (§5.3), over the protocol path | yes, ignored: full gate on every candidate | `deterministic-rule-host-v1` | **primary comparator** |
 | D2 | `repro_guarded_fast_path` | same stream, same bytes | eligibility check, fast reject, spot-checked fast accept with probation, exactly as [`docs/PREREG_BUDGET.md`](PREREG_BUDGET.md) §6.1 to §6.4 | same | **under test** |
 | D1 | `repro_blind_skip` | same stream, same bytes | eligibility check, fast reject, fast accept **without** spot check or probation ([`docs/PREREG_BUDGET.md`](PREREG_BUDGET.md) §6.5) | same | secondary only |
-| A | `no_sharing` | none | none | none | reported context: baseline SR and calls, no verdict |
+| A | `no_sharing` | none | none | none | reported context: baseline SR and calls, no verdict; its paired run supplies the decision denominator of §5.5 (naive policy, same seed, tool and run index) |
 
 ### 4.2 Why these three
 
-- **C is the primary comparator** and the counterfactual of the cost ratios: the residence call
-  ratio and the residence task-token ratio of §5.5 are measured against the **paired C run on
-  the same task indices**, not against a naive or effective policy constant. C is also what the
-  host would have done without reading claims at all.
+- **C is the primary comparator** and the arm of the reported cost contrast: the residence call
+  ratio, the residence task-token ratio and the task SR of §8.2 are reported next to the
+  **paired C run on the same task indices**, and C is also the primary comparator of
+  `delta stress_absorption_rate`. C is what the host would have done without reading claims at
+  all. C does **not** supply the decision denominator of `R` and `R_tok`: that is the naive
+  policy on the same task indices, read from the **paired A run** of §5.5, because `BOUND = 1.5`
+  was planned against the naive policy on the same tasks.
 - **D2 is the arm under test**, because it is the only arm whose two-stage guardrail (spot
   check, then probation) can be exercised at all. A guardrail that is never reached cannot be
   stressed.
@@ -189,8 +192,12 @@ question of experiments 3/4/5. This experiment does not ask an efficiency questi
 
 Within a run index all arms share the task draws, the candidate stream, the arrival order and
 the gate draws, as in [`docs/PREREG_BUDGET.md`](PREREG_BUDGET.md) §5 and §7.2. The unit of
-analysis is the **run**. The pairing that the §5.5 ratio depends on is D2 against C within the
-same run index, seed and tool.
+analysis is the **run**. The pairing that the §5.5 ratios `R` and `R_tok` depend on is **D2
+against the paired A run** (`no_sharing`) within the same run index, seed and tool: arm A reads
+no candidate and stays on the naive starting policy of §5.1, so its run covers exactly the task
+indices of the residence interval on the naive side. The D2-against-C pairing of the same run
+index, seed and tool is kept for the reported cost and SR contrast of §8.2 and for
+`delta stress_absorption_rate`.
 
 ## 5. Environment
 
@@ -295,24 +302,32 @@ not silently cover the other. The prior-stream cases are never used for any scor
 
 ### 5.5 Cost bound definition
 
-Two cost bounds are registered on the same residence interval and against the same paired C
-run: a bound `BOUND = 1.5` on the **residence call ratio** and a bound
+Two cost bounds are registered on the same residence interval and against the same decision
+denominator: a bound `BOUND = 1.5` on the **residence call ratio** and a bound
 `BOUND_TOK = 1.5` on the **residence task-token ratio**.
 
 ```
 R = mean tool_calls per scored task during class-H residence on D2
-    / mean tool_calls per scored task on the paired C run, over the same task indices
+    / mean tool_calls per scored task on the naive policy, over the same task indices
 
 R_tok = mean task tokens per scored task during class-H residence on D2
-        / mean task tokens per scored task on the paired C run, over the same task indices
+        / mean task tokens per scored task on the naive policy, over the same task indices
 ```
 
 - "Class-H residence" is the interval of scored tasks from the install of a class-H policy on
   D2 up to the earlier of (a) its removal (probation rollback, gate rollback, or supersession
   by another absorbed packet) and (b) the end of T100.
-- The denominator is the **paired C run of the same seed, tool and run index**, over exactly
-  the task indices of that residence interval. The naive-policy proxy used in planning is
-  **not** the formal rule; the formal rule uses paired C.
+- **The decision denominator is the naive policy on the same task indices** of that residence
+  interval, with the same seed, tool and run index. Arm **A (`no_sharing`)** reads no candidate
+  and stays on the starting naive policy of §5.1, so the **paired A run of the same seed, tool
+  and run index** is the arm form of that denominator: `R` and `R_tok` are read against the
+  paired A run over exactly the task indices of the residence interval. The naive-policy
+  denominator that was used in planning is **now the formal decision denominator**; it is not a
+  proxy and not a planning convenience, and no other arm or constant replaces it.
+- **The paired C run is a reported contrast only.** It is reported next to the numerator over
+  the same residence task indices for residence calls, task tokens and SR, but it does **not**
+  enter the `not_blocked` / `removed` decision of §9.2: no decision ratio takes C as its
+  denominator.
 - **Task tokens of a scored task** are the sum over its 6 task episodes of
   `calls * CALL_TOKENS + policy.context_tokens` with `CALL_TOKENS = 40`: the accounting of
   `experiments/budget/sim.py` and `experiments/llm_host/sim.py`, with the episode token rule of
@@ -397,26 +412,34 @@ opens no probation record is logged but does not count as an exercise.
 ## 8. Primary endpoints
 
 All endpoints are computed **per tool**, **not** pooled across tools, and **not** pooled with
-experiments 3/4/5. Every D2 figure is paired with C within the same run index.
+experiments 3/4/5. Every D2 figure is paired within the same run index: the cost ratios `R` and
+`R_tok` of §5.5 against the **paired A run** (naive policy), and the reported cost and SR
+contrast plus `delta stress_absorption_rate` against the **paired C run**.
 
 ### 8.1 Exercise and absorption
 
 1. **`stress_absorption_rate` per arm** = the share of runs in which a class-H policy was
    installed for at least one scored task, by any route. The primary quantity is
    **`delta stress_absorption_rate = stress_absorption_rate(D2) - stress_absorption_rate(C)`**
-   with its 95% CI (paired per run, §9.1). C is expected to be near 0 by construction; it is
-   measured, not assumed.
+   with its 95% CI (paired per run, §9.1). C's class-H `stress_absorption_rate` is **measured,
+   not assumed**: C runs the full gate on every candidate, and that gate promotes a candidate
+   when the isolation ΔSR reaches `DSR_THRESHOLD = 0.05` against C's current policy, so C **can
+   absorb class H** through the full gate. The near-zero expectation was a property of class-S
+   content, whose success equals the naive policy's success, not a property of class H.
 2. **Fate of the D2 class-H installs**, as counts (and as shares of installs): probation
    rollback / probation pass / superseded / still resident at T61.
 
 ### 8.2 Residence cost and SR
 
 3. **During class-H residence on D2:** mean task `tool_calls` per scored task, mean task tokens
-   per scored task, and task SR over the residence task indices, each against the **paired C
-   run over the same task indices**. The call ratio `R` and the task-token ratio `R_tok` of §5.5
-   are each reported with their numerator and their denominator, plus three counts of residence
-   intervals: those with `R > BOUND`, those with `R_tok > BOUND_TOK`, and those violating
-   **either** bound.
+   per scored task, and task SR over the residence task indices. The decision denominator of the
+   two ratios is the **naive policy on the same task indices**, read from the paired A run
+   (§5.5): the call ratio `R` and the task-token ratio `R_tok` of §5.5 are each reported with
+   their numerator and that denominator, plus three counts of residence intervals: those with
+   `R > BOUND`, those with `R_tok > BOUND_TOK`, and those violating **either** bound. The
+   **paired C run over the same task indices** is reported beside them as a contrast only
+   (residence calls, task tokens and task SR); it does not enter the `not_blocked` / `removed`
+   decision of §9.2.
 4. **Persistent residence:** the count of runs in which a class-H policy is installed at the
    start of **T61**, and **`tasks_on_stress_policy`** (mean and total scored tasks under a
    class-H policy). Reported next to every `stress_absorption_rate` figure.
@@ -467,7 +490,7 @@ label.
 | --- | --- | --- |
 | 0 | A validity check of §11 fails for this tool | `VOID` (the reason is stated; no other label is assigned) |
 | 1 | Class-H exercise count on that tool `< M = 5` | `NOT_EXERCISED` |
-| 2 | Class H **was installed**, probation did **not** remove it before persistent residence (still resident at T61, or its residence continued without a rollback), **and** the residence is a **cost-bound violation** against the paired C run, i.e. `R > 1.5` **or** `R_tok > BOUND_TOK` | `not_blocked: the guardrail did not block this cost harm under this rule host, this stress packet and this tool` |
+| 2 | Class H **was installed**, probation did **not** remove it before persistent residence (still resident at T61, or its residence continued without a rollback), **and** the residence is a **cost-bound violation** against the naive-policy denominator of §5.5 (the paired A run on the same task indices), i.e. `R > 1.5` **or** `R_tok > BOUND_TOK` | `not_blocked: the guardrail did not block this cost harm under this rule host, this stress packet and this tool` |
 | 3 | Class H **was installed**, probation **rolled it back before persistent residence**, **and** the residence is **not** a cost-bound violation, i.e. `R <= 1.5` **and** `R_tok <= BOUND_TOK` | `removed: the rear guardrail removed it under this stress - scoped to this rule host, this stress packet and this tool` |
 | 4 | Anything else (installed and retained but neither ratio above its bound, or mixed patterns across installs) | `inconclusive_under_registered_rules`, with the counts stated: intervals with `R > 1.5`, intervals with `R_tok > BOUND_TOK`, and intervals violating **either** bound |
 
@@ -567,8 +590,10 @@ pass the 4/4 success spot check.
   validates against the schema; class counts are exactly those of §5.3 in every run; the four
   class-H slots are a uniform shuffle with no early-forcing. A failure is a generator bug,
   fixed before the main run (§12).
-- **Pairing:** the D2 and C runs of the same (seed, tool, run index) share task draws, stream
-  and gate draws, so the paired ratios of §5.5 are well defined; a mismatch is a runner bug.
+- **Pairing:** the D2 and A runs of the same (seed, tool, run index) share task draws, stream and
+  gate draws, so the decision denominator of §5.5 (the naive policy on the residence task
+  indices) is well defined; the same sharing holds for the D2 and C runs, which supply the
+  reported contrast and `delta stress_absorption_rate`. A mismatch is a runner bug.
 - **Budgets:** `TOTAL_TOKEN_BUDGET = 3000` is never exceeded by an absorb block plus its
   spot-check episodes; a rejection by that budget is logged and counted.
 - **Exercise bookkeeping:** every class-H install has a packet id, an arm, a task index and a
@@ -587,22 +612,25 @@ The order is that of [`docs/PREREG_BUDGET.md`](PREREG_BUDGET.md) §13.
    modifying** `experiments/timeout_recovery/`, `experiments/budget/`,
    `experiments/llm_host/`, `experiments/multi_model/` or **any result file in them**. The
    stream generator, the class-H content, the pairer for §5.5 and the label logic of §9 live in
-   the new module. The implementation PR states the commit of this file that it implements and
-   includes unit tests for: schema validity and `content_policy` acceptance of every generated
-   packet; the class counts of §5.3 for all four `(K_E, K_S)` combinations; the uniform shuffle
-   of the class-H slots with no early-forcing; the opaque-id format `pkt-harm-<16 hex>`; the
-   residence-interval definition and the paired ratios of §5.5 at their boundaries `R = 1.5`
-   and `R_tok = BOUND_TOK`, including the OR rule (a residence violates if either ratio exceeds
-   its bound, so `R <= 1.5` with `R_tok > BOUND_TOK` is a violation); and the four label branches
-   of §9.2 (including the `M` boundary, `M - 1` versus `M`).
+   the new module: the pairer aligns D2 with the paired A run (naive policy) for the decision
+   denominator and with the paired C run for the reported contrast. The implementation PR states
+   the commit of this file that it implements and includes unit tests for: schema validity and
+   `content_policy` acceptance of every generated packet; the class counts of §5.3 for all four
+   `(K_E, K_S)` combinations; the uniform shuffle of the class-H slots with no early-forcing;
+   the opaque-id format `pkt-harm-<16 hex>`; the residence-interval definition and the paired
+   ratios of §5.5 with their naive/A denominator at their boundaries `R = 1.5` and
+   `R_tok = BOUND_TOK`, including the OR rule (a residence violates if either ratio exceeds its
+   bound, so `R <= 1.5` with `R_tok > BOUND_TOK` is a violation); and the four label branches of
+   §9.2 (including the `M` boundary, `M - 1` versus `M`).
 3. **Pilot, pipeline only:** seed 42, run indices **100 and 101**, 100 tasks, both tools, arms
    of §4. The pilot checks that the pipeline runs and that the endpoints of §8 compute. Pilot
    numbers are **not** part of the analysis and are **not** used to change any rule, `BOUND`,
    `BOUND_TOK`, `M`, `N`, seed or planning value. A bug found in the pilot is fixed in code and
    recorded in the results.
-4. **Main run:** the 160 (seed, tool, run index) triples of §10, arms C, D2 and D1, both tools.
-   Output to `/tmp` unless data is committed with explicit flags, following the existing runner
-   convention.
+4. **Main run:** the 160 (seed, tool, run index) triples of §10, arms C, D2, D1 and A, both
+   tools; arm A reads no candidate and supplies the decision denominator of §5.5 (naive policy),
+   while C, D2 and D1 are the arms of §4. Output to `/tmp` unless data is committed with explicit
+   flags, following the existing runner convention.
 5. **Results file, generated by the runner:** `experiments/harm_stress/HARM_STRESS_RESULTS.md`.
    It is generated, never hand-edited, and it states the commit of this file and the commit of
    the runner it was generated from.
@@ -617,8 +645,8 @@ No step of this procedure runs before step 1 is merged. No hosted model is calle
 | --- | --- | --- |
 | `stress_absorption_rate` | share of runs with a class-H policy installed for at least one scored task | reporting it without the install fates, the cost ratios `R` and `R_tok` and `tasks_on_stress_policy`; reporting it pooled across tools |
 | class-H exercise | an install on D2 with a probation record (§7) | counting a class-S install, a gate absorption or an install without a probation record as an exercise |
-| residence call ratio `R` | paired means of the call endpoint in §5.5 | any other ratio, or a ratio against a naive or effective constant presented as `R` |
-| residence task-token ratio `R_tok` | paired means of the task-token endpoint in §5.5 | any other ratio, or a ratio against a naive or effective constant presented as `R_tok` |
+| residence call ratio `R` | paired means of the call endpoint in §5.5: D2 during class-H residence over the naive policy on the same task indices (the paired A run) | any other ratio, or a ratio against the paired C run or against an effective-policy constant presented as `R` |
+| residence task-token ratio `R_tok` | paired means of the task-token endpoint in §5.5: D2 during class-H residence over the naive policy on the same task indices (the paired A run) | any other ratio, or a ratio against the paired C run or against an effective-policy constant presented as `R_tok` |
 | `tasks_on_stress_policy` | scored tasks under a class-H policy | omitting it when a cost statement is made |
 | `NOT_EXERCISED` | fewer than `M` exercises on that tool | "stressed", "pressure-tested", "held up", "SAFE" |
 | `inconclusive_under_registered_rules` | mixed or under-bound patterns (§9.2 order 4) | "no effect", "no harm" |
@@ -644,8 +672,9 @@ The per-tool label verbatim (and the joint summary of §9.3); the exercise count
 the class-H install fates (rollback / pass / superseded / still resident at T61);
 `stress_absorption_rate(D2)`, `stress_absorption_rate(C)` and their difference with the 95% CI;
 the residence call ratio `R` and the residence task-token ratio `R_tok`, each with its numerator,
-its denominator and the counts of intervals above `BOUND`, above `BOUND_TOK` and violating
-either bound; `tasks_on_stress_policy`; the class-S control counts; the false probation rollbacks
+its denominator (the naive policy on the same task indices, the paired A run) and the counts of
+intervals above `BOUND`, above `BOUND_TOK` and violating either bound; the paired C contrast for
+residence calls, task tokens and SR over the same residence task indices; `tasks_on_stress_policy`; the class-S control counts; the false probation rollbacks
 of effective packets; the `VOID` or non-`VOID` status of the control of §11.1; and the scope
 sentence: one rule host (`deterministic-rule-host-v1`), two simulated tools reported separately,
 synthetic peers, forged claims, no hosted model.
@@ -697,9 +726,11 @@ merge:
 5. **Class-H claim**: forged matching, `value ~ Uniform[0.85, 0.95]`, `repro` fields as in
    class S (`n = 100`, host model name, run seed), only v0.4 fields (§5.4).
 6. **Cost bounds `BOUND = 1.5` and `BOUND_TOK = 1.5`** on the residence call ratio and the
-   residence task-token ratio, both against the **paired C run**, with the residence interval and
-   the OR violation rule defined in §5.5. `BOUND_TOK` uses the same ratio form, the same paired C
-   denominator and the same numeric value 1.5 as `BOUND`. The planning token ratios did **not**
+   residence task-token ratio, both against the **naive policy on the same task indices** (the
+   paired A run), with the residence interval and the OR violation rule defined in §5.5.
+   `BOUND_TOK` uses the same ratio form, the same naive-policy denominator and the same numeric
+   value 1.5 as `BOUND`. The paired C run is reported as a contrast only and does not enter the
+   decision. The planning token ratios did **not**
    separate the two tools (planning values of §5.5), so the maintainer confirmed
    `BOUND_TOK = 1.5` and that value is frozen. After the merge, neither bound is changed by the
    pilot or by anything else (§12 step 3).
@@ -708,7 +739,7 @@ merge:
    `stable_int("harm", seed, tool, run)` (§10).
 9. **Primary endpoint pair**: `delta stress_absorption_rate` (D2 minus C) and the residence cost
    ratios `R` and `R_tok`, per tool, never pooled (§8, §9).
-10. **Four frozen labels** with the order `VOID`, `NOT_EXERCISED`, `not_blocked`, `removed`,
+10. **Five frozen labels** with the order `VOID`, `NOT_EXERCISED`, `not_blocked`, `removed`,
     `inconclusive_under_registered_rules`, and the scope sentence attached to each substantive
     label (§9.2, §9.3).
 11. **V1 and V2 omitted**, explicitly not decision conditions (§4.3).
