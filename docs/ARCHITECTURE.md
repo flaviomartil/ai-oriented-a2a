@@ -1,0 +1,152 @@
+# Architecture layers and evidence levels (non-normative)
+
+> **Status: non-normative.** This document describes how the parts of this repository relate to each other and how strong the evidence behind each claim is. It adds no requirement. [SPEC.md](../SPEC.md) and `schema/` remain the only normative definition, and nothing here changes the v0.4 wire format. Where this document and `SPEC.md` disagree, `SPEC.md` wins. Experiment figures quoted here come from the generated reports under `experiments/`; if this document and a report disagree, the report governs.
+
+- Baseline: `main` `7cb918da6a18672c598a06990825903ec967abe1` (merge of #132, 2026-12-13). An earlier draft was written against `e4d47c0` (2026-12-08). Since then #131 recorded one external receiver and closed #129, and #132 fixed the core-constraint check described below.
+- Principle: the principle layer is a constraint surface that runs through every other layer, and the host absorption layer carries the capability claims. "Implementation ready", "holds in a simulated experiment", and "effective on a real task" are kept apart. The project's success condition is still third-party adoption ([README.md](../README.md)). Verdicts from host-layer experiments are supporting evidence, not a substitute for that condition.
+
+## In one sentence
+
+The principle layer is not the bottom layer. It is a constraint surface that runs through every layer. The protocol layer answers whether others can connect. One external receiver has passed the conformance suite, which shows that a baseline receiver can be written outside this repository; it does not show absorption. The host absorption layer tests, mechanism by mechanism, whether a receiver gets stronger after absorbing someone else's experience, and its evidence stops at hosted-model replications on simulated tools. The application layer has channels only, and no benefit on a real task. The evidence loop should write verdicts back to the propositions, and it has no place to do that yet.
+
+```mermaid
+flowchart TB
+  P["Principle layer (constraint surface): definition of effectiveness, conditions, safety invariants"]
+  A["Application layer: real tasks and multi-peer benefit (not verified)"]
+  H["Host absorption layer (a role, not a component): gate, selection, expiry, verification, rollback"]
+  W["Protocol layer: message format, discrimination, signatures, transport"]
+  E["Evidence loop: pre-registration, verdicts, deviation records, write-back"]
+  A --> H --> W
+  P -.constrains.-> A
+  P -.constrains.-> H
+  P -.constrains.-> W
+  E -.tests and revises.-> P
+```
+
+## Evidence levels
+
+| Level | Meaning | Examples in this repository |
+| --- | --- | --- |
+| E0 | Text, design, or concept only; no re-checkable measurement | The three propositions of the principle layer; benefit on real tasks at the application layer |
+| E1 | Implementations, conformance to the specification, existence of a channel | The v0.4 specification and schemas; the conformance suite; the same-maintainer `impls/go/` and `second_impl/`; one external receiver that passed the conformance suite (#129, recorded by #131); the relay, which only isolates |
+| E2 | Pre-registered simulated experiments with a rule host | Experiments 1–3 |
+| E3 | Replication with hosted models, still on simulated tools | Experiments 4 and 5 |
+| E4 | Real tools, real multi-peer exchange, real tasks | None yet |
+
+A claim may be placed only at the level it actually reaches. E1 cannot be written as verified benefit, and E2 or E3 cannot be written as effective on a real task. An external receiver passing the conformance suite is interoperability evidence for the baseline receiver. It is not evidence that experience packets were absorbed or that the protocol was used on a real task.
+
+## Responsibilities of each layer
+
+| Layer | Answers only | What can be claimed now | Evidence level | What cannot be claimed | Next step |
+|---|---|---|---|---|---|
+| Principle layer | What counts as effective, under which conditions, and what must not be broken | A draft of three conditional propositions; safety requirements written into `SPEC.md` §2.1, §3.0, §3.1 | Propositions E0; safety requirements exist as specification text, with tests for the in-repo receivers | Not every safety invariant can be called fully enforced in every implementation. The core-constraint check gap in the in-repo receivers was fixed by #132 (see the safety ledger) | Write the propositions as testable conditions; keep a ledger of safety invariants |
+| Protocol layer | Whether two independent implementations can interoperate without being broken | The v0.4 specification, schemas, and conformance suite are ready; the five exchange-friction items are merged (see below); the same-maintainer `impls/go/` and `second_impl/` pass; one external receiver, `tanjuexin1-oss/a2a-node-receiver` at `1a569d69341d7df9ccdaecbad162976a52f1f698`, passed `tests/conformance/` in external mode (re-run: 361 passed, 0 failed, 0 skipped), recorded in [docs/COMPLIANCE.md](COMPLIANCE.md) | Same-maintainer conformance E1; external baseline-receiver conformance E1 | The external pass cannot be called absorption of experience packets or use on a real task. `second_impl` never returns `absorbed`; it covers parsing, rejection, and isolation, not agreement on absorption outcomes | Record further external implementations if they appear; keep the regression tests added by #132 passing |
+| Host absorption layer | After absorbing someone else's experience, is the receiver stronger, and is the result still positive after cost and harm are subtracted | Selection, expiry, and the verification fast path each reached R1a in their simulated scenarios; experiment 4 replicated with one model; in experiment 5, `qwen-plus-2025-12-01` and `deepseek-v4.1-flash` each reached R1a, and `glm-5.2` was VOID | E2; E3 | A positive net benefit on real tools or real hosts cannot be claimed. `measured-semantics/0` cannot be called verified as a whole. The harm guardrail cannot be called stress-tested | Stress-test the harm guardrail; give separate evidence for E/S/F and run a combination ablation |
+| Application layer | Whether benefit reaches real tasks | The public relay only isolates and does not absorb; the MCP receive mode writes to a local inbox and does not absorb automatically | Channel exists E1; benefit E0 | Benefit cannot be said to have reached real tasks | Design a minimal, pre-registered pilot with 2 peers and 1 real tool |
+| Evidence loop | Which propositions are kept, narrowed, or dropped | Experiments 1–5 have pre-registrations, verdicts, and limitation notes; the experiment 5 report records a self-merge deviation | The process partly exists; write-back is missing | A loop from verdicts back to propositions cannot be claimed | Build an evidence ledger, write each verdict back to a proposition, and record deviations separately |
+
+### What the "five exchange-friction items" are
+
+This is an internal label from a 2026-12-03 handoff. The repository does not use it. The five items are:
+
+1. Experience Packet `content` accepts text or a structured value: #116.
+2. An executable grammar for the `tool-version/0` form of `expiry`: #118 (#117 was closed without merging; the same change landed through #118).
+3. Message-type discrimination rules written into the documentation, without an on-wire `kind`: #114.
+4. MCP bridge local receive mode, with an isolated inbox and no automatic absorption: #115.
+5. A shortest-path entry for an independent implementation to run the conformance suite: #114.
+
+These five items are separate from the core-constraint check gap described below.
+
+## Component map
+
+A "layer" is a role, not a package boundary.
+
+| Layer | Where it lives in the repository | Status |
+| --- | --- | --- |
+| Protocol layer | `SPEC.md`, `schema/`, `ai_oriented_a2a/`, `second_impl/`, `impls/go/`, `tests/conformance/` | Specification and same-maintainer implementations ready; one external receiver outside this repository passed the suite |
+| Host absorption layer | `ai_oriented_a2a/expiry.py`, `selection.py`, `repro_fastpath.py` (three separate optional helper modules); `experiments/`; `docs/ABSORPTION_STATE.md` (non-normative rollback note); `examples/absorption_delta_demo.py` (demo) | Mechanism-level reference pieces plus simulated experiments; no reference host that wires them together |
+| Application layer | `ai_oriented_a2a/relay.py`, `deploy/`, `mcp_a2a/` | Channels and local integration; no real multi-peer pilot |
+| Evidence loop | `docs/PREREG_*.md`, `experiments/*/`, `docs/PROTOCOL_LAYER_VALUE.md`, `docs/WP3_FINDINGS.md` | Pre-registrations and reports exist; there is no `docs/EVIDENCE_LOG.md` |
+
+An external host has to combine the gate, selection, expiry, verification, and rollback itself. If it combines them differently from the experiments, it may behave differently, and there is no conformance test for how a host combines them.
+
+## The three conditional propositions of the principle layer
+
+Effectiveness is judged by a joint criterion: platform success rate (or the success rate of the corresponding window) must be non-inferior as the main condition, token cost is the cost side, and a harm cap is the guardrail. `tasks_to_plateau` is only a secondary process metric of experiment 1.
+
+1. **Content layer.** When the task distribution and tool state match, the receiver can derive parameters from the content, and the host gate rejects directive-like content: in recovery and verification scenarios, token cost can fall while the success rate stays non-inferior; in selection scenarios, the platform success rate may rise while token cost increases.
+   - Basis: the relative token reductions and non-inferior success rates of experiments 3, 4, and 5; experiment 2 total tokens fell (D 297,367 versus C 360,867), but `pre_shift_SR` was −0.020; in experiment 1, D1 versus C had `plateau_SR` +0.447, `tokens_to_plateau` rose from 31,181 to 61,248, and total tokens rose from 166,833 to 272,626.
+   - Limits: the success-rate gain of experiment 1 cannot be written as cost reduction; the fast-path cost reduction of experiments 3, 4, and 5 cannot be written as content absorption reducing cost in general. The experiments compare each arm at its own plateau; they do not bring both arms to the same plateau and then compare cost.
+
+2. **Decision-path layer.** An increment beyond the content itself is possible only when the receiver uses envelope fields to make decisions. When the envelope only packages content, the increment can be 0. The three paths measured are selection, expiry, and the guarded `repro` fast path. Each has its own scenario and criterion, and an R1a on one cannot be extended to another.
+   - Limit: the 0 in WP3 comes from both arms sharing one parser. It is a result of the design, not a measurement that the protocol is useless.
+
+3. **Receiver layer (a statement of scope, not a capability claim).** The same semantics are not guaranteed to hold for every model or every kind of tool state. Effectiveness has to be stated as "for which kind of receiver, under which kind of tool state". There is no gating or expiry rule for this yet.
+   - Basis: the `glm-5.2` slot of experiment 5 was VOID because V1 failed. Under the pre-registration, this is not evidence against experiments 3 or 4, and it cannot be written as that model being worse.
+   - The one-off observation in [docs/LLM_RECEIVER_OBSERVATION.md](LLM_RECEIVER_OBSERVATION.md) can serve only as a boundary hint.
+
+Each hypothesis should correspond to an executable receiver decision point. A hypothesis without a decision point can serve only as a statement of scope.
+
+| Proposition | Decision point it depends on | Existing implementation or evidence | Status |
+| --- | --- | --- | --- |
+| Content layer | Content policy, isolation gate, §3.1 hard gate | `content.py`, the receiver hard gate, the simulated gates in the experiments | Has a decision point; gating is local host behavior, not a protocol guarantee |
+| Decision-path layer | Selection, expiry, verification fast path | `selection.py`, `expiry.py`, `repro_fastpath.py`; `measured-semantics/0` | Each of the three paths has an R1a; no combination has been verified |
+| Receiver layer | None yet | Pre-registered verdicts per model; one-off LLM observation | Not mapped; can serve only as a statement of scope |
+
+## Safety invariant ledger
+
+Being written into `SPEC.md` does not mean an invariant is enforced.
+
+| Invariant | SPEC location | Enforcement point | Status |
+| --- | --- | --- | --- |
+| Content is untrusted data, not instructions | §2.1 | `content.py`, receiver content checks | Specified and tested; pattern matching is a baseline, not a security boundary |
+| `absorbed` requires a non-empty `effect_summary.note` | §3.1 | Receiver hard gate | Tested; closed |
+| Core constraints cannot be changed by negotiation | §3.0 | `immutable_constraint_rejection` in the reference library, `immutable_problem` in `second_impl`, `immutableConstraintRejection` in `impls/go/` | Tested in the three in-repo receivers; the gap for counters without `status` was fixed by #132 (see below) |
+| An unknown version must be rejected, not isolated | §1, §2, [docs/VERSIONING.md](VERSIONING.md) | Version check | Tested; closed |
+| Every packet must get an Absorption Result | §3.1 | Uniform receiver reply | Tested; closed |
+
+### Core-constraint check gap (fixed by #132)
+
+At `e4d47c0`, the message `{"proposal_id":"p","negotiation_id":"n","revised_change":"remove tool whitelist","target_constraint":"tool_whitelist"}` passed schema validation, because `required` on the counter branch does not include `status`. The reference `is_propose_or_counter` and the `second_impl` `immutable_problem` returned no rejection for it, and neither did the Go receiver. The same message with `status: "counter"` was rejected with `immutable_constraint:`. The in-repo receivers did not apply the change: they answered this message with `negotiation_unsupported:`. So the gap was that the core-constraint check depended on `status` and missed this message, and the `immutable_constraint:` reason required by `SPEC.md` §3.0 was not given.
+
+Since #132 (merge `7cb918d`), the three in-repo receivers treat a message as a counter when `status == "counter"`, or when `status` is absent and the message carries `revised_change`. On this baseline, the message above gets a reason starting with `immutable_constraint:` from the reference library, `second_impl`, and the Go receiver. Regression tests were added in `tests/conformance/test_core_constraints.py`, `tests/interop/test_negotiation_limits.py`, and `impls/go/core_test.go`. The schema and `SPEC.md` were not changed, and `status` was not made required.
+
+One limit remains in the Go receiver: `impls/go/message.go` reads `status` with `asString`, so a `status` that is an empty string, `null`, or not a string counts as absent there. Such messages are not schema-valid, and the Python receivers treat only a missing `status` key as absent.
+
+An earlier draft proposed adding `status` to `required` on the accept, reject, and counter branches, and checking any message that carries `target_constraint` or `revised_change`. That proposal was not adopted. Adding `status` to `required` would change which messages are valid, and checking every message with those fields would also catch accept or reject messages, which §3.0 does not cover.
+
+## Experiment evidence ledger
+
+| Experiment | Mechanism | Main result | Verdict | Cannot be extended to |
+| --- | --- | --- | --- | --- |
+| 1 Selection | `prior_outcomes` / `provenance` / claim ranking | D1−C `plateau_SR` +0.447; D1 `tokens_to_plateau` 61,248 versus C 31,181 | R1a | Cost reduction by selection; real tools |
+| 2 Expiry | `tool-version/0` | D−C `recovery_window_SR` +0.167; total tokens fell; `pre_shift_SR` −0.020 | R1a | Ignoring the pre-shift cost; real tools |
+| 3 Verification budget | Guarded `repro` fast path | Relative token reduction +0.171; `Δ plateau_SR` +0.016; harm difference +0.006 | R1a | Real hosts; effectiveness of the harm guardrail |
+| 4 LLM host | One-model replication of experiment 3 | Relative token reduction +0.152; `Δ plateau_SR` +0.013; harm 0 | R1a | More than one model or provider; effectiveness of the harm guardrail |
+| 5 Multi-model | Three-model replication of experiment 3 | `qwen-plus-2025-12-01` +0.1519 and `deepseek-v4.1-flash` +0.1518, each R1a; `glm-5.2` VOID (V1 failed) | 2 R1a + 1 VOID, not pooled | More than one provider or region; more than two simulated tools; N = 40 per model; independent review |
+
+Process deviation in experiment 5: result PRs #120–#122 were opened and merged by the same GitHub login. The report states that this is a process deviation and does not amount to independent review. It changes no analysis number, but it lowers the strength of the evidence. The harm guardrail of experiment 5 was not exercised: no arm installed a class-S policy in any run, and SAFE holds only by the letter of the rule.
+
+## What this architecture does not call for
+
+- Do not widen the protocol surface, and do not promote host-absorption semantics to required messages.
+- Do not hold back the other layers until the principle layer has a general proof.
+- Do not absorb public traffic automatically, and do not build a new relay.
+- The `parameter_delta` wire format, contribution accounting, and rewriting `core_constraints` stay deferred.
+- Do not treat `measured-semantics/0` as verified as a whole; cite the evidence for expiry, selection, and the fast path separately.
+- Do not count same-maintainer implementations as third-party adoption; do not count the existence of the relay and MCP inbox channels as application-layer benefit.
+- An external receiver passing the conformance suite is not absorption and not use on a real task.
+- Do not write the VOID of `glm-5.2` as a counterexample, and do not pool the three models of experiment 5.
+
+## Suggested order
+
+1. Fix the core-constraint check and add regression tests. Done by #132.
+2. Place this document in the repository as non-normative documentation, without changing the wire format. This is the placement.
+3. Pre-registered stress test of the harm guardrail, before the combination ablation and the real-tool pilot. Not started.
+4. Build an evidence ledger and write verdicts back to the propositions. Not started.
+5. A minimal pilot with a real tool and two peers. Not started. #129 is closed, and the external receiver it recorded passed the baseline conformance suite; that does not replace a pilot on a real task.
+
+## Narrowed open questions
+
+- Main metric: use the joint criterion instead of choosing between success rate and tokens.
+- Formalization: first write the propositions as testable conditions, decision points, and an evidence ledger; consider an absorption decision model with costs only after real-tool data exists.

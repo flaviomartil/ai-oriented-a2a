@@ -31,6 +31,8 @@ The protocol version on `main` is **v0.4** (on-wire `"0.4"`; v0.4 receivers stil
 
 ### Fixed
 
+- Implementation fix, no protocol or schema change: the reference receiver (`ai_oriented_a2a.negotiation.is_propose_or_counter`), `second_impl` (`immutable_problem`) and the Go receiver (`immutableConstraintRejection`) now treat a schema-valid counter that omits `status` and carries `revised_change` as a counter for the SPEC §3.0 core-constraint check, so `immutable_constraint:` is returned instead of `negotiation_unsupported:` when the target is a core constraint. Accepted and rejected messages remain unchecked, and every other reason, its order and the round counting are unchanged.
+
 - The experiment 5 report generator now reads `divergence.planned.total` (the object shape the runner writes in `summary.json`) so an official OUT renders; a bare number for `planned` is a type error, not a silent fallback. No rule, N, margin, price, reference answer or analysis number is changed.
 
 - `schema/experience-packet.schema.json` now accepts a string for `content` as well as an object, matching SPEC section 2. Absorption semantics and the content policy are unchanged.

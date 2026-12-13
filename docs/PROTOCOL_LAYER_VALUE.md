@@ -57,16 +57,14 @@ parser, gate and host are the same in both arms.
 - **Scope**: one simulated tool (`web_search` timeout recovery), a deterministic rule-parser receiver
   (`deterministic-rule-host-v1`), synthetic peers, a 50-packet pool with 3 effective packets and 4
   absorption slots. An LLM receiver, other tools and other pool compositions are not covered.
-- **Exchangeability gate (§3, §15.1): the cross-language part is met, third-party adoption is not.**
+- **Exchangeability gate (§3, §15.1): the cross-language part is met, and one third-party receiver has passed the conformance suite.**
   `impls/go/` — a clean-room Go implementation (standard library only) written from the normative
   documents, not from this repository's Python code — passes `tests/conformance/` in external mode
   (`63 passed`, 0 failed, 0 skipped, including the 16-thread concurrency case) and reproduces the exact
   `history_selection` and `claim_selection` order of the Python runner on the frozen fixture
   `tests/conformance/fixtures/selection_pools.json` (8 parity tests). Limitation: the Go ranker uses a
   deterministic `packet.id` ascending tie-break where the runner uses a seeded RNG, so ties may be
-  ordered differently; the scores and the eligibility rules are identical. Independent third-party
-  adoption is still **not** met (0 external authors — the Go implementation lives in this repository and
-  is maintained by the same maintainers), so this is not yet an externally adopted protocol.
+  ordered differently; the scores and the eligibility rules are identical. Independent third-party adoption of the baseline receiver is met by one external author: `tanjuexin1-oss/a2a-node-receiver` at `1a569d69341d7df9ccdaecbad162976a52f1f698`, reported in #129. The Go implementation still lives in this repository and is maintained by the same maintainers, so it is not the external author. This does not show absorption or use on a real task.
   `experiments/selection/SELECTION_RESULTS.md` is a generated, frozen artifact of the run and is
   intentionally not edited.
 

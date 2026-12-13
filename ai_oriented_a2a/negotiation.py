@@ -6,7 +6,11 @@ per-peer rate limit. Standard library only.
     ``core_constraints`` MUST be rejected with a reason starting with
     ``immutable_constraint:``. Matching is exact string equality. Core
     constraints are changed only by the host, off-protocol; nothing in a
-    protocol message changes them.
+    protocol message changes them. A propose is a message with
+    ``proposal_id`` and ``proposed_change`` but no ``status``; a counter is a
+    message with ``status == "counter"``, or one that omits ``status`` and
+    carries ``revised_change`` (the schema does not require ``status`` on the
+    counter branch). Accept and reject are never checked.
 
 ``NegotiationGuard``
     Thread-safe state for one receiver:
@@ -69,7 +73,9 @@ def _reject(msg: Dict[str, Any], reason: str) -> Dict[str, Any]:
 def is_propose_or_counter(msg: Dict[str, Any]) -> bool:
     if "proposal_id" not in msg:
         return False
-    return msg.get("status") == "counter" or ("status" not in msg and "proposed_change" in msg)
+    return msg.get("status") == "counter" or (
+        "status" not in msg and ("proposed_change" in msg or "revised_change" in msg)
+    )
 
 
 def immutable_constraint_rejection(
