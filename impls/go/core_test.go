@@ -368,6 +368,17 @@ func TestImmutableConstraint(t *testing.T) {
 	if res := immutableConstraintRejection(noTarget, cores); res != nil {
 		t.Fatalf("counter without target: %+v", res)
 	}
+	// A counter may omit status when it carries revised_change.
+	noStatusCounter := mustDecode(t, `{"proposal_id": "p", "revised_change": "x", "target_constraint": "no parameter_delta"}`)
+	if res := immutableConstraintRejection(noStatusCounter, cores); res == nil ||
+		!strings.HasPrefix(res.Reason, "immutable_constraint:") {
+		t.Fatalf("counter without status: %+v", res)
+	}
+	// A counter without status and with a non-matching target is not rejected.
+	noStatusOther := mustDecode(t, `{"proposal_id": "p", "revised_change": "x", "target_constraint": "other"}`)
+	if res := immutableConstraintRejection(noStatusOther, cores); res != nil {
+		t.Fatalf("counter without status, other target: %+v", res)
+	}
 	// An accept is never checked.
 	accept := mustDecode(t, `{"proposal_id": "p", "status": "accept", "target_constraint": "no parameter_delta"}`)
 	if res := immutableConstraintRejection(accept, cores); res != nil {

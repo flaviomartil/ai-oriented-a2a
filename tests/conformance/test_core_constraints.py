@@ -6,7 +6,10 @@ Runs against every implementation of the ``start_receiver`` fixture
 
 - A propose or counter whose ``target_constraint`` is one of the receiver's
   ``core_constraints`` gets HTTP 200 and a legal rejected Absorption Result
-  whose reason starts with ``immutable_constraint:``.
+  whose reason starts with ``immutable_constraint:``. A counter is a message
+  with ``status == "counter"`` or, because the schema does not require
+  ``status`` on the counter branch, one that omits ``status`` and carries
+  ``revised_change``.
 - With the default cap of 3, the 4th message carrying the same
   ``negotiation_id`` is rejected with ``negotiation_limit:``. Messages
   without ``negotiation_id`` are never counted together, even across
@@ -122,6 +125,18 @@ def _counter(negotiation_id=None, target=None):
     return msg
 
 
+def _counter_without_status(negotiation_id=None, target=None):
+    msg = {
+        "proposal_id": _fresh("prop"),
+        "revised_change": "allow web_search with 15s timeout only",
+    }
+    if negotiation_id is not None:
+        msg["negotiation_id"] = negotiation_id
+    if target is not None:
+        msg["target_constraint"] = target
+    return msg
+
+
 def _reason(body):
     return body.get("reason", "") if body.get("status") == "rejected" else ""
 
@@ -148,6 +163,33 @@ def test_counter_targeting_core_constraint_is_immutable(start_receiver):
     url = start_receiver(core_constraints=[CORE])
     status, body = _post(url, _counter(target=CORE))
     _assert_rejected(status, body, "immutable_constraint:")
+
+
+def test_counter_without_status_targeting_core_is_immutable(start_receiver):
+    url = start_receiver(core_constraints=[CORE])
+    status, body = _post(url, _counter_without_status(target=CORE))
+    _assert_rejected(status, body, "immutable_constraint:")
+
+
+def test_counter_without_status_other_target_is_not_immutable(start_receiver):
+    url = start_receiver(core_constraints=[CORE])
+    status, body = _post(url, _counter_without_status(target=OTHER))
+    assert status == 200, body
+    assert not _reason(body).startswith("immutable_constraint:"), body
+
+
+def test_counter_without_status_match_is_exact(start_receiver):
+    url = start_receiver(core_constraints=[CORE])
+    status, body = _post(url, _counter_without_status(target=CORE.upper()))
+    assert status == 200, body
+    assert not _reason(body).startswith("immutable_constraint:"), body
+
+
+def test_counter_without_status_without_target_is_not_immutable(start_receiver):
+    url = start_receiver(core_constraints=[CORE])
+    status, body = _post(url, _counter_without_status())
+    assert status == 200, body
+    assert not _reason(body).startswith("immutable_constraint:"), body
 
 
 def test_other_target_is_not_immutable(start_receiver):
@@ -228,6 +270,15 @@ def test_negotiation_limit_comes_before_immutable_constraint(start_receiver):
     for _ in range(DEFAULT_CAP):
         _post(url, _counter(nid))
     status, body = _post(url, _propose(CORE, nid))
+    _assert_rejected(status, body, "negotiation_limit:")
+
+
+def test_negotiation_limit_comes_before_immutable_for_counter_without_status(start_receiver):
+    url = start_receiver(core_constraints=[CORE])
+    nid = _fresh("neg")
+    for _ in range(DEFAULT_CAP):
+        _post(url, _counter(nid))
+    status, body = _post(url, _counter_without_status(nid, target=CORE))
     _assert_rejected(status, body, "negotiation_limit:")
 
 
