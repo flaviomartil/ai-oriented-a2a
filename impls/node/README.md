@@ -2,9 +2,10 @@
 
 A receiver for `POST /a2a/message` written in JavaScript for Node.js
 (standard library only: `node:http`, `node:crypto`, no dependencies in
-`package.json`), intended as the kind of implementation issue #129 asks for:
-a receiver in a language other than Python or Go, written from the spec text
-alone, that passes `tests/conformance/` in external mode.
+`package.json`), an external contribution merged in-repo: a receiver in a
+language other than Python or Go, written from the spec text alone, that
+passes `tests/conformance/` in external mode. Issue #129, which asked for
+this kind of implementation, is closed.
 
 Sources used: `SPEC.md`, `schema/`, `docs/TRANSPORT.md`,
 `docs/DATA_POLICY.md` (the normative forbidden-directive section),
@@ -12,9 +13,10 @@ Sources used: `SPEC.md`, `schema/`, `docs/TRANSPORT.md`,
 `tests/conformance/` were read to pin wire behaviour. This file imports no
 code from `ai_oriented_a2a/`, `second_impl/`, `examples/` or `impls/go/`.
 
-Note on counting: a directory inside this repository does not by itself
-count as third-party adoption (docs/COMPLIANCE.md still records "external
-authors: 0"). Copy `impls/node/` into your own repository to use it as one.
+Note on counting: this is an external contribution merged in-repo, so it
+does not count as third-party adoption under #129. docs/COMPLIANCE.md
+records "external authors: 1" for the separate receiver that lives in its
+author's own repository.
 
 ## Run
 
